@@ -48,6 +48,9 @@ func ParseCSRResponse(signPrivateKey *sm2.PrivateKey, der []byte) (CSRResponse, 
 		signCerts[i] = signCert
 	}
 
+	if len(signCerts) == 0 {
+		return result, errors.New("x509: no sign certificate")
+	}
 	if !signPrivateKey.PublicKey.Equal(signCerts[0].PublicKey) {
 		return result, errors.New("x509: sign cert public key mismatch")
 	}
