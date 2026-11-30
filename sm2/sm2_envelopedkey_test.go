@@ -1,7 +1,10 @@
 package sm2_test
 
 import (
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"math/big"
 	"testing"
@@ -46,5 +49,51 @@ func TestParseEnvelopedPrivateKey(t *testing.T) {
 	decryptErr, _ := hex.DecodeString("308183300c06082a811ccf550168010500300c06082a811ccf55016801050003420004cb51edb59a99b3b6bc894f203465bf04045eb8a85f5a14ba7c894aadbba7f7b5093e568351675d4ffd6d90be77ae182656eb98a80289358cd4ad4d65fafec5dc03210074bd8d993eeeb0220a664087b80478c43ddf322dd75e16db1642f5938ca34a0c")
 	if _, err := sm2.ParseEnvelopedPrivateKey(sm2Key, decryptErr); err.Error() != "sm2: ciphertext too short" {
 		t.Errorf("expected decrypt error, got %s", err)
+	}
+}
+
+// TestParseEnvelopedPrivateKeyUnalignedCiphertext verifies that an
+// sm2EncryptedPrivateKey whose length is not a whole number of SM4 blocks is
+// rejected with an error instead of panicking in CryptBlocks. Every other
+// field of the envelope only requires the recipient public key, so the length
+// of the final BIT STRING is the only input an attacker needs to control.
+func TestParseEnvelopedPrivateKeyUnalignedCiphertext(t *testing.T) {
+	priv, err := sm2.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Encrypt a 16-byte SM4 key to the recipient public key.
+	encryptedKey, err := sm2.EncryptASN1(rand.Reader, &priv.PublicKey, make([]byte, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	symAlgID, err := asn1.Marshal(pkix.AlgorithmIdentifier{
+		Algorithm:  asn1.ObjectIdentifier{1, 2, 156, 10197, 1, 104, 1}, // SM4-ECB
+		Parameters: asn1.NullRawValue,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := elliptic.Marshal(priv.Curve, priv.X, priv.Y)
+
+	for _, size := range []int{1, 17, 31} {
+		enveloped, err := asn1.Marshal(struct {
+			SymAlgID        asn1.RawValue
+			SymEncryptedKey asn1.RawValue
+			PublicKey       asn1.BitString
+			EncryptedKey    asn1.BitString
+		}{
+			SymAlgID:        asn1.RawValue{FullBytes: symAlgID},
+			SymEncryptedKey: asn1.RawValue{FullBytes: encryptedKey},
+			PublicKey:       asn1.BitString{Bytes: publicKey, BitLength: 8 * len(publicKey)},
+			EncryptedKey:    asn1.BitString{Bytes: make([]byte, size), BitLength: 8 * size},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sm2.ParseEnvelopedPrivateKey(priv, enveloped); err == nil || err.Error() != "sm2: invalid encrypted private key length" {
+			t.Errorf("size %d: expected invalid encrypted private key length error, got %v", size, err)
+		}
 	}
 }
