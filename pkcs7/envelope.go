@@ -216,6 +216,17 @@ func (ed *EnvelopedData) AddRecipient(cert *smx509.Certificate, version int, enc
 	if version < 0 || version > 2 {
 		return errors.New("pkcs7: invalid recipient version")
 	}
+	// A nil certificate or key encryption function would panic below, and the
+	// zero value EnvelopedData carries no data key to wrap.
+	if cert == nil {
+		return errors.New("pkcs7: nil recipient certificate")
+	}
+	if encryptKeyFunc == nil {
+		return errors.New("pkcs7: nil data key encryption function")
+	}
+	if len(ed.key) == 0 {
+		return errors.New("pkcs7: enveloped data has no data key")
+	}
 	encrypted, err := encryptKeyFunc(cert, ed.key)
 	if err != nil {
 		return err
