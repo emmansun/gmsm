@@ -21,6 +21,10 @@ TEXT ·internalNTTNEON(SB), NOSPLIT, $0-8
 	MONT_MUL(V0)
 	RET
 
+// Shared twiddle table: the twin must reference it, not copy it.
+DATA ·twiddles+0(SB)/8, $0x0102030405060708
+GLOBL ·twiddles(SB), RODATA, $8
+
 // Baseline ASIMD only, so it must not be reported.
 TEXT ·polyAddAssignNEON(SB), NOSPLIT, $0-16
 	VADD V1.H8, V0.H8, V0.H8

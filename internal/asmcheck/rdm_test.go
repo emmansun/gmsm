@@ -10,15 +10,6 @@ import (
 	"testing"
 )
 
-func sortedKeys(m map[string][]int) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 func TestFEATRDMUsage(t *testing.T) {
 	usage, err := FEATRDMUsage("testdata/kernels.s")
 	if err != nil {

@@ -37,28 +37,12 @@ func FEATRDMUsage(path string) (map[string][]int, error) {
 	if err != nil {
 		return nil, err
 	}
+	return featRDMUsageLines(lines)
+}
 
-	// Collect the #define bodies and remember which lines belong to them: a
-	// macro body sits between TEXT blocks and must not be attributed to the
-	// preceding kernel.
-	macros := make(map[string][]string)
-	inMacro := make([]bool, len(lines))
-	current := ""
-	for i, line := range lines {
-		if m := defineRE.FindStringSubmatch(line); m != nil {
-			current = m[1]
-			macros[current] = nil
-		} else if current == "" {
-			continue
-		}
-		macros[current] = append(macros[current], line)
-		inMacro[i] = true
-		// The assembler's preprocessor drops // comments before looking for the
-		// continuation backslash, so "WORD $0x…  \  // note" still continues.
-		if !strings.HasSuffix(stripComment(line), `\`) {
-			current = ""
-		}
-	}
+// featRDMUsageLines is FEATRDMUsage over an already split source.
+func featRDMUsageLines(lines []string) (map[string][]int, error) {
+	macros, inMacro := scanMacros(lines)
 
 	direct := make(map[string]bool)
 	callees := make(map[string][]string)
@@ -245,5 +229,34 @@ func readLines(path string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), nil
+	return splitSource(string(b)), nil
+}
+
+func splitSource(src string) []string {
+	return strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+}
+
+// scanMacros collects the #define bodies of an assembly source and marks the
+// lines that belong to them: a macro body sits between TEXT blocks and must not
+// be attributed to the preceding kernel.
+func scanMacros(lines []string) (macros map[string][]string, inMacro []bool) {
+	macros = make(map[string][]string)
+	inMacro = make([]bool, len(lines))
+	current := ""
+	for i, line := range lines {
+		if m := defineRE.FindStringSubmatch(line); m != nil {
+			current = m[1]
+			macros[current] = nil
+		} else if current == "" {
+			continue
+		}
+		macros[current] = append(macros[current], line)
+		inMacro[i] = true
+		// The assembler's preprocessor drops // comments before looking for the
+		// continuation backslash, so "WORD $0x…  \  // note" still continues.
+		if !strings.HasSuffix(stripComment(line), `\`) {
+			current = ""
+		}
+	}
+	return macros, inMacro
 }
