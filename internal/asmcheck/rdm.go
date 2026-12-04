@@ -225,7 +225,7 @@ func stripComment(line string) string {
 }
 
 func readLines(path string) ([]string, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- callers pass checked-in assembly sources
 	if err != nil {
 		return nil, err
 	}
