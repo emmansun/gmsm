@@ -8,9 +8,16 @@ package mlkem
 
 import (
 	"crypto/sha3"
+
+	"github.com/emmansun/gmsm/internal/cpuid"
 )
 
-// NEON is mandatory on all ARMv8-A (arm64) cores; no runtime detection needed.
+// The NTT-family kernels come in two flavours. The NEON ones are built with
+// SQRDMLAH, an FEAT_RDM (ARMv8.1) instruction that baseline ASIMD on ARMv8.0
+// cores does not implement. useASIMDRDM selects them; the BaseNEON twins are
+// otherwise identical but expand SQRDMLAH into SQRDMULH plus an explicit VADD,
+// which costs one extra instruction per Montgomery multiply.
+var useASIMDRDM = cpuid.HasASIMDRDM
 
 // nttZetasL5L6Packed stores prepacked zetas for forward NTT tail layers.
 // Layout:
@@ -98,16 +105,31 @@ var inttZetasL6L5Packed = [32][8]fieldElement{
 func internalNTTNEON(f *ringElement)
 
 //go:noescape
+func internalNTTBaseNEON(f *ringElement)
+
+//go:noescape
 func internalInverseNTTNEON(f *nttElement)
+
+//go:noescape
+func internalInverseNTTBaseNEON(f *nttElement)
 
 //go:noescape
 func internalNTTMulNEON(out, lhs, rhs *nttElement)
 
 //go:noescape
+func internalNTTMulBaseNEON(out, lhs, rhs *nttElement)
+
+//go:noescape
 func internalNTTMulAccNEON(acc, lhs, rhs *nttElement)
 
 //go:noescape
+func internalNTTMulAccBaseNEON(acc, lhs, rhs *nttElement)
+
+//go:noescape
 func internalNTTMulAccKeyGenNEON(acc, lhs, rhs *nttElement)
+
+//go:noescape
+func internalNTTMulAccKeyGenBaseNEON(acc, lhs, rhs *nttElement)
 
 //go:noescape
 func samplePolyCBD2NEON(dst *ringElement, buf *[128]byte)
@@ -152,23 +174,43 @@ func ringCompressAndEncode1NEON(out []byte, f *ringElement)
 func rejUniformARM64(buf []byte, a *nttElement, j int) int
 
 func nttMul(out, lhs, rhs *nttElement) {
-	internalNTTMulNEON(out, lhs, rhs)
+	if useASIMDRDM {
+		internalNTTMulNEON(out, lhs, rhs)
+		return
+	}
+	internalNTTMulBaseNEON(out, lhs, rhs)
 }
 
 func nttMulAcc(acc, lhs, rhs *nttElement) {
-	internalNTTMulAccNEON(acc, lhs, rhs)
+	if useASIMDRDM {
+		internalNTTMulAccNEON(acc, lhs, rhs)
+		return
+	}
+	internalNTTMulAccBaseNEON(acc, lhs, rhs)
 }
 
 func internalNTT(f *ringElement) {
-	internalNTTNEON(f)
+	if useASIMDRDM {
+		internalNTTNEON(f)
+		return
+	}
+	internalNTTBaseNEON(f)
 }
 
 func nttMulAccKeyGen(acc, lhs, rhs *nttElement) {
-	internalNTTMulAccKeyGenNEON(acc, lhs, rhs)
+	if useASIMDRDM {
+		internalNTTMulAccKeyGenNEON(acc, lhs, rhs)
+		return
+	}
+	internalNTTMulAccKeyGenBaseNEON(acc, lhs, rhs)
 }
 
 func internalInverseNTT(f *nttElement) {
-	internalInverseNTTNEON(f)
+	if useASIMDRDM {
+		internalInverseNTTNEON(f)
+		return
+	}
+	internalInverseNTTBaseNEON(f)
 }
 
 func decodeAndDecompressU10(dst []ringElement, c []byte) {

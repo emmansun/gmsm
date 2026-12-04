@@ -36,7 +36,7 @@ The hot path (`field_*.go` / `field_*.s`) is optimized with SIMD assembly for fi
 
 **Vector width**: 128-bit V registers (8 × int16 per register)
 
-**Reduction strategy**: Montgomery multiplication using `SQRDMULH` (signed saturating rounding doubling multiply-high), which approximates the high 16 bits of the product with a correction factor baked into the twiddle table.
+**Reduction strategy**: Montgomery multiplication using `SQRDMULH` (signed saturating rounding doubling multiply-high), which approximates the high 16 bits of the product with a correction factor baked into the twiddle table. The correction term is folded in with `SQRDMLAH`, which requires `FEAT_RDM` (ARMv8.1); `SQRDMULH` itself is baseline ARMv8.0 despite the shared "RDM" letters.
 
 **Key operations**:
 - **NTT/INTT**: 7-layer butterfly network. Layers 1–5 use precomputed twiddle tables interleaved for NEON's 2-load-per-cycle throughput.
@@ -48,8 +48,11 @@ The hot path (`field_*.go` / `field_*.s`) is optimized with SIMD assembly for fi
 **Architecture notes**: Some instructions are encoded with `WORD` directives to work around Go assembler limitations:
 - `UMULL`/`UMULL2`: Encoded as `WORD $(0x...)` (Go asm lacks these mnemonics)
 - `VBIC` (vector AND-NOT): Encoded as `WORD $(0x4E601C00 | ...)`
+- `SQRDMLAH` (Montgomery correction accumulate): `WORD $(0x6e5f86d5)`, `FEAT_RDM` only
 
-**Parallelism**: Processes 8 coefficients per instruction. Targets ARMv8-A (all 64-bit ARM cores).
+**Runtime dispatch**: the NTT family (`nttMul`, `nttMulAcc`, `nttMulAccKeyGen`, `internalNTT`, `internalInverseNTT`) comes in two flavours selected by `cpuid.HasASIMDRDM`, because baseline ARMv8.0 cores such as Cortex-A53/A57/A72 do not implement `SQRDMLAH` and would trap on it. The `*NEON` kernels in `field_arm64.s` use `SQRDMLAH`; the `*BaseNEON` twins in `field_base_arm64.s` replace it with a `SQRDMULH` plus an explicit `VADD`, which is bit-exact here because the accumulated value stays below 4×10³ while the 16-bit saturating range is 32767. Both twins keep the Montgomery domain convention, so a fallback never changes the representation seen by the callers; only a `purego`/non-arm64 build reaches the generic kernels. The remaining NEON kernels (CBD sampling, rejection sampling, compress/decompress) use baseline ASIMD and stay unconditional. `field_base_arm64.s` is generated from `field_arm64.s` by `go run ./internal/asmcheck/cmd/derivebaseline .`; `TestNEONRDMKernelsAreDispatched` (source-level, runs on every architecture) decodes the `WORD` encodings, resolves the `#define` macros transitively, and fails if a kernel containing `SQRDMLAH`/`SQRDMLSH` is not dispatched through `useASIMDRDM`, if the twin is stale, or if the fallback branch skips the twin.
+
+**Parallelism**: Processes 8 coefficients per instruction. Targets ARMv8-A (all 64-bit ARM cores); the `SQRDMLAH` twin additionally requires `FEAT_RDM`, and the `SQRDMULH`+`VADD` twin covers ARMv8.0.
 
 
 ### LoongArch64 — LASX (`field_loong64.s`)
@@ -164,7 +167,8 @@ Approximate relative throughput (higher is better, normalized to generic Go):
 | `field_amd64.go` | AMD64 function declarations and twiddle table initialization |
 | `field_amd64.s` | AMD64 AVX2 assembly (NTT, CBD, compress, rejUniform) |
 | `field_arm64.go` | ARM64 function declarations and twiddle table initialization |
-| `field_arm64.s` | ARM64 NEON assembly |
+| `field_arm64.s` | ARM64 NEON assembly (FEAT_RDM kernels use `SQRDMLAH`) |
+| `field_base_arm64.s` | Generated ARMv8.0 twin of the FEAT_RDM kernels (`SQRDMULH` + `VADD`) |
 | `field_loong64.go` | LoongArch64 function declarations and twiddle table initialization |
 | `field_loong64.s` | LoongArch64 LASX assembly |
 | `field_ppc64le.go` | ppc64le function declarations and twiddle table initialization |

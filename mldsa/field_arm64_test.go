@@ -11,7 +11,17 @@ import (
 	"testing"
 )
 
+// requireASIMDRDM skips tests that execute NEON kernels built with SQRDMLAH,
+// which requires FEAT_RDM (ARMv8.1); baseline ARMv8.0 cores trap on it.
+func requireASIMDRDM(tb testing.TB) {
+	tb.Helper()
+	if !useASIMDRDM {
+		tb.Skip("CPU does not implement FEAT_RDM (ARMv8.1); skipping NEON kernel")
+	}
+}
+
 func TestNTTMulNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 64 {
 		var lhs, rhs, got, want nttElement
 		for i := range lhs {
@@ -31,6 +41,7 @@ func TestNTTMulNEONMatchesGeneric(t *testing.T) {
 }
 
 func TestNTTMulAccNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 64 {
 		var lhs, rhs, got, want nttElement
 		for i := range lhs {
@@ -53,6 +64,7 @@ func TestNTTMulAccNEONMatchesGeneric(t *testing.T) {
 }
 
 func TestInternalNTTNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 32 {
 		var got, want ringElement
 		for i := range got {
@@ -73,6 +85,7 @@ func TestInternalNTTNEONMatchesGeneric(t *testing.T) {
 }
 
 func TestInternalInverseNTTNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 32 {
 		var got, want nttElement
 		for i := range got {
@@ -317,6 +330,117 @@ func TestMakeHintPolyGamma88NEON(t *testing.T) {
 
 		if got != want {
 			t.Fatalf("makeHintPolyGamma88NEON mismatch on iteration %d", i)
+		}
+	}
+}
+
+// TestNTTDispatchFallback pins the dispatch variable to the state of an
+// ARMv8.0 host and checks that every gated entry point selects its baseline
+// NEON twin. This covers the feature-absent path on hardware that cannot
+// exercise it, and would fail if a kernel were reconnected unconditionally.
+func TestNTTDispatchFallback(t *testing.T) {
+	restore := useASIMDRDM
+	useASIMDRDM = false
+	t.Cleanup(func() { useASIMDRDM = restore })
+
+	for range 8 {
+		lhs := nttElement(randomRingElement())
+		rhs := nttElement(randomRingElement())
+
+		var got, want nttElement
+		nttMul(&got, &lhs, &rhs)
+		nttMulGeneric(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatal("nttMul did not fall back to the baseline twin")
+		}
+
+		accGot, accWant := got, got
+		nttMulAcc(&accGot, &lhs, &rhs)
+		nttMulAccGeneric(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatal("nttMulAcc did not fall back to the baseline twin")
+		}
+
+		var vec, mat [3]nttElement
+		for i := range vec {
+			vec[i] = nttElement(randomRingElement())
+			mat[i] = nttElement(randomRingElement())
+		}
+		var dstGot, dstWant nttElement
+		nttMatRowVecMul(&dstGot, &vec[0], &mat[0], len(vec))
+		nttMatRowVecMulGeneric(&dstWant, &vec[0], &mat[0], len(vec))
+		if dstGot != dstWant {
+			t.Fatal("nttMatRowVecMul did not fall back to the baseline twin")
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTT(&fGot)
+		internalNTTGeneric(&fWant)
+		if fGot != fWant {
+			t.Fatal("internalNTT did not fall back to the baseline twin")
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTT(&invGot)
+		internalInverseNTTGeneric(&invWant)
+		if invGot != invWant {
+			t.Fatal("internalInverseNTT did not fall back to the baseline twin")
+		}
+	}
+}
+
+// TestNTTBaselineTwinMatchesGeneric drives the SQRDMULH+VADD twins directly.
+// Unlike the FEAT_RDM tests above it needs no FEAT_RDM, so the derived kernels
+// are covered on ARMv8.0 cores as well.
+func TestNTTBaselineTwinMatchesGeneric(t *testing.T) {
+	for i := range 16 {
+		var lhs, rhs, got, want nttElement
+		for j := range lhs {
+			lhs[j] = fieldElement(mathrand.IntN(q))
+			rhs[j] = fieldElement(mathrand.IntN(q))
+		}
+
+		nttMulBaseNEON(&lhs, &rhs, &got)
+		nttMulGeneric(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatalf("iter=%d: nttMulBaseNEON mismatch", i)
+		}
+
+		accGot, accWant := got, got
+		nttMulAccBaseNEON(&lhs, &rhs, &accGot)
+		nttMulAccGeneric(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatalf("iter=%d: nttMulAccBaseNEON mismatch", i)
+		}
+
+		var vec, mat [3]nttElement
+		for j := range vec {
+			vec[j] = nttElement(randomRingElement())
+			mat[j] = nttElement(randomRingElement())
+		}
+		var dstGot, dstWant nttElement
+		nttMatRowVecMulBaseNEON(&dstGot, &vec[0], &mat[0], len(vec))
+		nttMatRowVecMulGeneric(&dstWant, &vec[0], &mat[0], len(vec))
+		if dstGot != dstWant {
+			t.Fatalf("iter=%d: nttMatRowVecMulBaseNEON mismatch", i)
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTTBaseNEON(&fGot)
+		internalNTTGeneric(&fWant)
+		if fGot != fWant {
+			t.Fatalf("iter=%d: internalNTTBaseNEON mismatch", i)
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTTBaseNEON(&invGot)
+		internalInverseNTTGeneric(&invWant)
+		if invGot != invWant {
+			t.Fatalf("iter=%d: internalInverseNTTBaseNEON mismatch", i)
 		}
 	}
 }

@@ -6,6 +6,15 @@
 
 package mldsa
 
+import "github.com/emmansun/gmsm/internal/cpuid"
+
+// useASIMDRDM reports whether the fastest NEON NTT kernels may be used. They
+// are built with SQRDMLAH, an FEAT_RDM (ARMv8.1) instruction that baseline
+// ASIMD on ARMv8.0 cores does not implement, so those cores run the BaseNEON
+// twins instead: the same kernels with SQRDMLAH expanded into SQRDMULH plus an
+// explicit VADD, one extra instruction per Montgomery multiply.
+var useASIMDRDM = cpuid.HasASIMDRDM
+
 var qMinusZetasMontgomeryARM64 [n]fieldElement
 var qMinusZetasMontgomeryL0ReorderedARM64 [128]fieldElement
 var zetasMontgomeryL6ReorderedARM64 [128]fieldElement
@@ -49,16 +58,31 @@ func init() {
 func nttMulNEON(lhs, rhs, out *nttElement)
 
 //go:noescape
+func nttMulBaseNEON(lhs, rhs, out *nttElement)
+
+//go:noescape
 func nttMulAccNEON(lhs, rhs, out *nttElement)
+
+//go:noescape
+func nttMulAccBaseNEON(lhs, rhs, out *nttElement)
 
 //go:noescape
 func nttMatRowVecMulNEON(dst, vec, matRow *nttElement, len int)
 
 //go:noescape
+func nttMatRowVecMulBaseNEON(dst, vec, matRow *nttElement, len int)
+
+//go:noescape
 func internalNTTNEON(f *ringElement)
 
 //go:noescape
+func internalNTTBaseNEON(f *ringElement)
+
+//go:noescape
 func internalInverseNTTNEON(f *nttElement)
+
+//go:noescape
+func internalInverseNTTBaseNEON(f *nttElement)
 
 //go:noescape
 func polyAddAssignNEON(dst, src *fieldElement)
@@ -91,15 +115,27 @@ func makeHintPolyGamma32NEON(ct0, cs2, w, hint *fieldElement)
 func makeHintPolyGamma88NEON(ct0, cs2, w, hint *fieldElement)
 
 func nttMul(out, lhs, rhs *nttElement) {
-	nttMulNEON(lhs, rhs, out)
+	if useASIMDRDM {
+		nttMulNEON(lhs, rhs, out)
+		return
+	}
+	nttMulBaseNEON(lhs, rhs, out)
 }
 
 func nttMulAcc(acc, lhs, rhs *nttElement) {
-	nttMulAccNEON(lhs, rhs, acc)
+	if useASIMDRDM {
+		nttMulAccNEON(lhs, rhs, acc)
+		return
+	}
+	nttMulAccBaseNEON(lhs, rhs, acc)
 }
 
 func nttMatRowVecMul(dst, vec, matRow *nttElement, len int) {
-	nttMatRowVecMulNEON(dst, vec, matRow, len)
+	if useASIMDRDM {
+		nttMatRowVecMulNEON(dst, vec, matRow, len)
+		return
+	}
+	nttMatRowVecMulBaseNEON(dst, vec, matRow, len)
 }
 
 func polyAddAssign[T ~[n]fieldElement](dst, src *T) {
@@ -158,9 +194,17 @@ func vectorMakeHint(ct0, cs2, w, hint []ringElement, gamma2 uint32) {
 }
 
 func internalNTT(f *ringElement) {
-	internalNTTNEON(f)
+	if useASIMDRDM {
+		internalNTTNEON(f)
+		return
+	}
+	internalNTTBaseNEON(f)
 }
 
 func internalInverseNTT(f *nttElement) {
-	internalInverseNTTNEON(f)
+	if useASIMDRDM {
+		internalInverseNTTNEON(f)
+		return
+	}
+	internalInverseNTTBaseNEON(f)
 }

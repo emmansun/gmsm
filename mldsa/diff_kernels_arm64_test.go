@@ -6,22 +6,42 @@
 
 package mldsa
 
-import "testing"
+import (
+	"testing"
 
-// diffDispatchAvailable reports whether the runtime dispatch engages on
-// this host; the arm64 kernels are engaged unconditionally.
+	"github.com/emmansun/gmsm/internal/cpuid"
+	"github.com/emmansun/gmsm/internal/cryptotest/diff"
+)
+
+// diffDispatchAvailable reports whether the runtime dispatch engages on this
+// host. The dispatch always lands on a NEON kernel on arm64; FEAT_RDM only
+// decides which twin runs, so the diff suites no longer skip on ARMv8.0 cores.
 func diffDispatchAvailable() bool { return true }
 
-// diffForceDispatch is a no-op: the arm64 dispatch has no variable to pin.
-func diffForceDispatch(t testing.TB) {}
+// diffForceDispatch pins the dispatch variable to the fastest kernel the host
+// supports: the SQRDMLAH twin when FEAT_RDM is present, the SQRDMULH+VADD twin
+// otherwise.
+func diffForceDispatch(t testing.TB) {
+	diff.WithValue(t, &useASIMDRDM, cpuid.HasASIMDRDM)
+}
 
-// checkDispatch is a no-op: the arm64 dispatch has no runtime state.
-func checkDispatch(t *testing.T) {}
+// checkDispatch asserts that the dispatch variable matches the CPU
+// detection state.
+func checkDispatch(t *testing.T) {
+	if useASIMDRDM != cpuid.HasASIMDRDM {
+		t.Errorf("useASIMDRDM = %v, want cpuid.HasASIMDRDM = %v", useASIMDRDM, cpuid.HasASIMDRDM)
+	}
+}
 
 // diffCheckRequiredKernel validates the kernel classes this package owns.
 func diffCheckRequiredKernel(t *testing.T, name string) {
 	switch name {
 	case "mldsa-neon":
-		// The NEON kernels are unconditional; nothing to check.
+		// The dispatch always lands on a NEON kernel; FEAT_RDM only selects
+		// between the two twins, so any disagreement with the CPU report means
+		// the dispatch variable was left pinned by another test.
+		if useASIMDRDM != cpuid.HasASIMDRDM {
+			t.Errorf("kernel %q required but the dispatch is pinned to %v while the CPU reports %v", name, useASIMDRDM, cpuid.HasASIMDRDM)
+		}
 	}
 }

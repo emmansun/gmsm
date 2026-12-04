@@ -30,7 +30,18 @@ func benchCiphertextBytes(n int) []byte {
 	return b
 }
 
+// requireASIMDRDM skips tests and benchmarks that execute NTT-family NEON
+// kernels built with SQRDMLAH, which requires FEAT_RDM (ARMv8.1); baseline
+// ARMv8.0 cores trap on it.
+func requireASIMDRDM(tb testing.TB) {
+	tb.Helper()
+	if !useASIMDRDM {
+		tb.Skip("CPU does not implement FEAT_RDM (ARMv8.1); skipping NEON NTT kernels")
+	}
+}
+
 func TestNEONForwardNTTMatchesMontgomery(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 200; i++ {
 		in := randomRingElement()
 		got := in
@@ -48,6 +59,7 @@ func TestNEONForwardNTTMatchesMontgomery(t *testing.T) {
 }
 
 func TestNEONOptForwardNTTMatchesMontgomery(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 200; i++ {
 		in := randomRingElement()
 		got := in
@@ -65,6 +77,7 @@ func TestNEONOptForwardNTTMatchesMontgomery(t *testing.T) {
 }
 
 func TestNEONInverseNTTMatchesMontgomery(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 200; i++ {
 		in := randomRingElement()
 		internalMontNTT(&in)
@@ -84,6 +97,7 @@ func TestNEONInverseNTTMatchesMontgomery(t *testing.T) {
 }
 
 func TestNEONDispatchNTTRoundTrip(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 100; i++ {
 		in := randomRingElement()
 
@@ -133,6 +147,7 @@ func TestRejUniformARM64MatchesGeneric(t *testing.T) {
 }
 
 func TestNEONNTTMulAccMatchesMontgomery(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 100; i++ {
 		lhs := randomRingElement()
 		rhs := randomRingElement()
@@ -163,6 +178,7 @@ func TestNEONNTTMulAccMatchesMontgomery(t *testing.T) {
 // TestInternalNTTMulAccNEONOnly isolates the mul-acc NEON path so it can be
 // debugged independently from forward/inverse NTT assembly behavior.
 func TestInternalNTTMulAccNEONOnly(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 200; i++ {
 		// Construct direct NTT-domain operands so this test depends only on
 		// internalNTTMulAccNEON and the reference nttMontMulAcc implementation.
@@ -203,6 +219,7 @@ func TestInternalNTTMulAccNEONOnly(t *testing.T) {
 }
 
 func TestNEONNTTMulAccKeyGenMatchesMontgomery(t *testing.T) {
+	requireASIMDRDM(t)
 	for i := 0; i < 100; i++ {
 		lhs := randomRingElement()
 		rhs := randomRingElement()
@@ -1661,6 +1678,7 @@ func BenchmarkDecodeAndDecompressU11(b *testing.B) {
 }
 
 func BenchmarkNTTForward(b *testing.B) {
+	requireASIMDRDM(b)
 	b.Run("Generic", func(b *testing.B) {
 		elem := randomRingElement()
 		b.ReportAllocs()
@@ -1693,6 +1711,7 @@ func BenchmarkNTTForward(b *testing.B) {
 }
 
 func BenchmarkNTTInverse(b *testing.B) {
+	requireASIMDRDM(b)
 	b.Run("Generic", func(b *testing.B) {
 		elem := randomRingElement()
 		internalNTTGeneric(&elem)
@@ -1731,6 +1750,7 @@ func BenchmarkNTTInverse(b *testing.B) {
 }
 
 func BenchmarkNTTRoundTrip(b *testing.B) {
+	requireASIMDRDM(b)
 	b.Run("Generic", func(b *testing.B) {
 		elem := randomRingElement()
 		b.ReportAllocs()
@@ -1766,6 +1786,7 @@ func BenchmarkNTTRoundTrip(b *testing.B) {
 }
 
 func BenchmarkNTTMulAcc(b *testing.B) {
+	requireASIMDRDM(b)
 	b.Run("Generic", func(b *testing.B) {
 		lhs := randomRingElement()
 		rhs := randomRingElement()
@@ -1822,6 +1843,7 @@ func BenchmarkNTTMulAcc(b *testing.B) {
 }
 
 func BenchmarkNTTMulAccKeyGen(b *testing.B) {
+	requireASIMDRDM(b)
 	b.Run("Generic", func(b *testing.B) {
 		lhs := randomRingElement()
 		rhs := randomRingElement()
@@ -1951,4 +1973,104 @@ func BenchmarkSamplePolyCBD3(b *testing.B) {
 			samplePolyCBD(seed, byte(i), 3)
 		}
 	})
+}
+
+// TestNTTDispatchFallback pins the dispatch variable to the state of an
+// ARMv8.0 host and checks that every gated entry point selects its baseline
+// NEON twin. The twins keep the Montgomery convention of the FEAT_RDM kernels,
+// so the scalar Montgomery kernels are the reference; the keygen variant is
+// plain-domain on every architecture and references the generic kernel.
+func TestNTTDispatchFallback(t *testing.T) {
+	restore := useASIMDRDM
+	useASIMDRDM = false
+	t.Cleanup(func() { useASIMDRDM = restore })
+
+	for i := 0; i < 8; i++ {
+		lhs := nttElement(randomRingElement())
+		rhs := nttElement(randomRingElement())
+
+		var got, want nttElement
+		nttMul(&got, &lhs, &rhs)
+		nttMontMul(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatalf("iter=%d: nttMul did not fall back to the baseline twin", i)
+		}
+
+		accGot, accWant := got, got
+		nttMulAcc(&accGot, &lhs, &rhs)
+		nttMontMulAcc(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatalf("iter=%d: nttMulAcc did not fall back to the baseline twin", i)
+		}
+
+		kgGot, kgWant := got, got
+		nttMulAccKeyGen(&kgGot, &lhs, &rhs)
+		nttMulAccGeneric(&kgWant, &lhs, &rhs)
+		if kgGot != kgWant {
+			t.Fatalf("iter=%d: nttMulAccKeyGen did not fall back to the baseline twin", i)
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTT(&fGot)
+		internalMontNTT(&fWant)
+		if fGot != fWant {
+			t.Fatalf("iter=%d: internalNTT did not fall back to the baseline twin", i)
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTT(&invGot)
+		internalMontInverseNTT(&invWant)
+		if invGot != invWant {
+			t.Fatalf("iter=%d: internalInverseNTT did not fall back to the baseline twin", i)
+		}
+	}
+}
+
+// TestNTTBaselineTwinMatchesMontgomery drives the SQRDMULH+VADD twins directly.
+// Unlike the FEAT_RDM tests above it needs no FEAT_RDM, so the derived kernels
+// are covered on ARMv8.0 cores as well.
+func TestNTTBaselineTwinMatchesMontgomery(t *testing.T) {
+	for i := 0; i < 16; i++ {
+		lhs := nttElement(randomRingElement())
+		rhs := nttElement(randomRingElement())
+
+		var got, want nttElement
+		internalNTTMulBaseNEON(&got, &lhs, &rhs)
+		nttMontMul(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatalf("iter=%d: internalNTTMulBaseNEON mismatch", i)
+		}
+
+		accGot, accWant := got, got
+		internalNTTMulAccBaseNEON(&accGot, &lhs, &rhs)
+		nttMontMulAcc(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatalf("iter=%d: internalNTTMulAccBaseNEON mismatch", i)
+		}
+
+		kgGot, kgWant := got, got
+		internalNTTMulAccKeyGenBaseNEON(&kgGot, &lhs, &rhs)
+		nttMulAccGeneric(&kgWant, &lhs, &rhs)
+		if kgGot != kgWant {
+			t.Fatalf("iter=%d: internalNTTMulAccKeyGenBaseNEON mismatch", i)
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTTBaseNEON(&fGot)
+		internalMontNTT(&fWant)
+		if fGot != fWant {
+			t.Fatalf("iter=%d: internalNTTBaseNEON mismatch", i)
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTTBaseNEON(&invGot)
+		internalMontInverseNTT(&invWant)
+		if invGot != invWant {
+			t.Fatalf("iter=%d: internalInverseNTTBaseNEON mismatch", i)
+		}
+	}
 }

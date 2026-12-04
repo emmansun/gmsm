@@ -6,10 +6,16 @@
 
 package mlkem
 
-import "testing"
+import (
+	"testing"
 
-// diffDispatchAvailable reports whether the runtime dispatch engages on
-// this host; the NEON backend is unconditional on arm64.
+	"github.com/emmansun/gmsm/internal/cpuid"
+	"github.com/emmansun/gmsm/internal/cryptotest/diff"
+)
+
+// diffDispatchAvailable reports whether the runtime dispatch engages on this
+// host. The uncompressed NEON kernels are unconditional and the NTT family now
+// has a baseline twin, so the diff suites run on every arm64 core.
 func diffDispatchAvailable() bool { return true }
 
 // diffMontMulConvention reports whether the NTT-domain multiplication and
@@ -17,8 +23,12 @@ func diffDispatchAvailable() bool { return true }
 // field_mont.go (true) or the generic kernels' plain convention (false).
 func diffMontMulConvention() bool { return true }
 
-// diffForceDispatch is a no-op: there is no dispatch variable to pin.
-func diffForceDispatch(t testing.TB) {}
+// diffForceDispatch pins the dispatch variable to the fastest kernel the host
+// supports: the SQRDMLAH twin when FEAT_RDM is present, the SQRDMULH+VADD twin
+// otherwise.
+func diffForceDispatch(t testing.TB) {
+	diff.WithValue(t, &useASIMDRDM, cpuid.HasASIMDRDM)
+}
 
 // diffRejUniform is the arch-neutral handle for the arm64
 // rejection-sampling kernel.
@@ -27,13 +37,22 @@ func diffRejUniform(buf []byte, a *nttElement, j int) int {
 }
 
 // checkDispatch asserts that the dispatch variables match the CPU detection
-// state; arm64 has no runtime dispatch.
-func checkDispatch(t *testing.T) {}
+// state.
+func checkDispatch(t *testing.T) {
+	if useASIMDRDM != cpuid.HasASIMDRDM {
+		t.Errorf("useASIMDRDM = %v, want cpuid.HasASIMDRDM = %v", useASIMDRDM, cpuid.HasASIMDRDM)
+	}
+}
 
 // diffCheckRequiredKernel validates the kernel classes this package owns.
 func diffCheckRequiredKernel(t *testing.T, name string) {
 	switch name {
 	case "mlkem-neon":
-		// The NEON backend is compiled in unconditionally; nothing to check.
+		// The dispatch always lands on a NEON kernel; FEAT_RDM only selects
+		// between the two twins, so any disagreement with the CPU report means
+		// the dispatch variable was left pinned by another test.
+		if useASIMDRDM != cpuid.HasASIMDRDM {
+			t.Errorf("kernel %q required but the dispatch is pinned to %v while the CPU reports %v", name, useASIMDRDM, cpuid.HasASIMDRDM)
+		}
 	}
 }

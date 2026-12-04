@@ -62,7 +62,9 @@ Unlike ML-KEM which uses $q = 3{,}329$ (fits in 16 bits), ML-DSA uses 32-bit fie
 
 **Vector width**: 128-bit V registers (4 × int32 per register)
 
-**Reduction strategy**: A mix of Montgomery (for NTT using `SQRDMULH`) and Barrett (for other operations). Since NEON lacks a direct 32-bit multiply-high, the implementation uses `SQRDMULH Vd.4S, Vn.4S, Vm.4S` (signed saturating rounding doubling multiply-high, producing the high 32 bits of 2×a×b) with twiddle constants pre-scaled by 1/2.
+**Reduction strategy**: A mix of Montgomery (for NTT using `SQRDMULH`) and Barrett (for other operations). Since NEON lacks a direct 32-bit multiply-high, the implementation uses `SQRDMULH Vd.4S, Vn.4S, Vm.4S` (signed saturating rounding doubling multiply-high, producing the high 32 bits of 2×a×b) with twiddle constants pre-scaled by 1/2. The Montgomery kernel folds the correction term in with `SQRDMLAH`, which needs `FEAT_RDM` (ARMv8.1) — see the dispatch note below. `SQRDMULH` itself is baseline ARMv8.0 despite the shared "RDM" letters; only the accumulating forms (`SQRDMLAH`/`SQRDMLSH`) require the extension.
+
+**Runtime dispatch**: `SQRDMLAH`/`SQRDMLSH` are `FEAT_RDM` (ARMv8.1) instructions; base ARMv8.0 cores such as Cortex-A53/A57/A72 do not implement them. Every kernel built from that macro (`nttMul`, `nttMulAcc`, `nttMatRowVecMul`, `internalNTT`, `internalInverseNTT`) therefore comes in two flavours selected by `cpuid.HasASIMDRDM`: the `*NEON` kernels in `field_arm64.s` use `SQRDMLAH`, and the `*BaseNEON` twins in `field_base_arm64.s` replace each of those with a `SQRDMULH` plus an explicit `VADD`. Both are NEON; only a `purego`/non-arm64 build reaches the generic kernels. The replacement is bit-exact because the accumulated value stays two orders of magnitude below the saturating range (|t| ≤ 2q, q = 8380417), and it costs one extra instruction per Montgomery multiply (~7% of a butterfly). The remaining NEON kernels (`polyAddAssign`, `polySubAssign`, `polyInfinityNorm*`, `decomposeSubToR0*`, `useHintPoly*`, `makeHintPoly*`, encoders) use baseline ASIMD only and stay unconditional. `field_base_arm64.s` is generated from `field_arm64.s` by `go run ./internal/asmcheck/cmd/derivebaseline .`; `TestNEONRDMKernelsAreDispatched` (source-level, runs on every architecture) decodes the `WORD` encodings, resolves the `#define` macros transitively, and fails if a kernel containing `SQRDMLAH`/`SQRDMLSH` is not dispatched through `useASIMDRDM`, if the twin is stale, or if the fallback branch skips the twin.
 
 **Key operations**:
 
@@ -96,6 +98,7 @@ Unlike ML-KEM which uses $q = 3{,}329$ (fits in 16 bits), ML-DSA uses 32-bit fie
   |-------------|------|-------|
   | `SSHR Vd.4S, Vn.4S, #31` | `0x4F_(64-31)_04_dn` = `0x4F210464` | sign mask (d=V4, n=V3) |
   | `SQRDMULH Vd.4S, Vn.4S, Vm.4S` | `0x6E_mm_B4_dn` | m,d,n = 5-bit reg nums |
+  | `SQRDMLAH Vd.4S, Vn.4S, Vm.4S` | `0x6E_mm_84_dn` | requires `FEAT_RDM` (ARMv8.1) |
   | `CMHI Va.S4, Vb.S4, Vc.S4` | `0x6E_cc_3C_ab` | unsigned higher |
   | `VUMAXV Sd, Vn.4S` | `0x6EB1A3BC` | reduce max d=S28, n=V27 |
 
@@ -254,7 +257,8 @@ Approximate speedup over generic Go (`go test -bench=. -benchtime=3s ./mldsa/`):
 | `field_amd64.go` | AMD64 function declarations, twiddle table init |
 | `field_amd64.s` | AMD64 AVX2 assembly (NTT, decompose, hint, polyAdd/Sub, norm) |
 | `field_arm64.go` | ARM64 function declarations, twiddle table init |
-| `field_arm64.s` | ARM64 NEON assembly |
+| `field_arm64.s` | ARM64 NEON assembly (FEAT_RDM kernels use `SQRDMLAH`) |
+| `field_base_arm64.s` | Generated ARMv8.0 twin of the FEAT_RDM kernels (`SQRDMULH` + `VADD`) |
 | `field_loong64.go` | LoongArch64 function declarations, twiddle table init |
 | `field_loong64.s` | LoongArch64 LASX assembly |
 | `field_riscv64.go` | RISC-V64 function declarations, inverse twiddle table init |
