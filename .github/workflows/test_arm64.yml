@@ -50,3 +50,35 @@ jobs:
         DISABLE_SM4NI: 1
         FORCE_SM4BLOCK_AESNI: 1
         GOARCH: ${{ matrix.arch }}      
+
+  test-no-rdm:
+    # Baseline ARMv8.0 cores such as Cortex-A72 do not implement FEAT_RDM, which
+    # SQRDMLAH requires. QEMU's default "max" CPU advertises every feature, so
+    # pin the CPU model to reach the fallback path of the ML-DSA/ML-KEM NTT
+    # kernels; a regression there shows up as SIGILL.
+    strategy:
+      matrix:
+        go-version: [1.26.x]
+    runs-on: ubuntu-latest
+    steps:
+    - name: Harden the runner (Audit all outbound calls)
+      uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+      with:
+        egress-policy: audit
+
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ matrix.go-version }}
+
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+    - name: Check out code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Test ML-DSA and ML-KEM without FEAT_RDM
+      run: go test -v -short ./mldsa/... ./mlkem/...
+      env:
+        GOARCH: arm64
+        QEMU_CPU: cortex-a72
