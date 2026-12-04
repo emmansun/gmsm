@@ -6,22 +6,37 @@
 
 package mldsa
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/emmansun/gmsm/internal/cpuid"
+	"github.com/emmansun/gmsm/internal/cryptotest/diff"
+)
 
 // diffDispatchAvailable reports whether the runtime dispatch engages on
-// this host; the arm64 kernels are engaged unconditionally.
-func diffDispatchAvailable() bool { return true }
+// this host; the NEON NTT kernels are only reachable when FEAT_RDM is
+// present, so the diff suites are skipped on ARMv8.0 cores.
+func diffDispatchAvailable() bool { return useASIMDRDM }
 
-// diffForceDispatch is a no-op: the arm64 dispatch has no variable to pin.
-func diffForceDispatch(t testing.TB) {}
+// diffForceDispatch pins the dispatch variable to the accelerated path.
+func diffForceDispatch(t testing.TB) {
+	diff.WithValue(t, &useASIMDRDM, true)
+}
 
-// checkDispatch is a no-op: the arm64 dispatch has no runtime state.
-func checkDispatch(t *testing.T) {}
+// checkDispatch asserts that the dispatch variable matches the CPU
+// detection state.
+func checkDispatch(t *testing.T) {
+	if useASIMDRDM != cpuid.HasASIMDRDM {
+		t.Errorf("useASIMDRDM = %v, want cpuid.HasASIMDRDM = %v", useASIMDRDM, cpuid.HasASIMDRDM)
+	}
+}
 
 // diffCheckRequiredKernel validates the kernel classes this package owns.
 func diffCheckRequiredKernel(t *testing.T, name string) {
 	switch name {
 	case "mldsa-neon":
-		// The NEON kernels are unconditional; nothing to check.
+		if !useASIMDRDM {
+			t.Errorf("kernel %q required but FEAT_RDM is unavailable on this host", name)
+		}
 	}
 }

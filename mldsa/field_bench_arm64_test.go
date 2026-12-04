@@ -18,6 +18,7 @@ var benchmarkR0Arm64Sink [n]int32
 var benchmarkHintArm64Sink ringElement
 
 func BenchmarkNTTMulArm64(b *testing.B) {
+	requireASIMDRDM(b)
 	left := ntt(randomRingElement())
 	right := ntt(randomRingElement())
 	var out nttElement
@@ -47,6 +48,7 @@ func BenchmarkNTTMulArm64(b *testing.B) {
 }
 
 func BenchmarkNTTMulAccArm64(b *testing.B) {
+	requireASIMDRDM(b)
 	left := ntt(randomRingElement())
 	right := ntt(randomRingElement())
 	base := ntt(randomRingElement())
@@ -80,6 +82,7 @@ func BenchmarkNTTMulAccArm64(b *testing.B) {
 }
 
 func BenchmarkInternalNTTArm64(b *testing.B) {
+	requireASIMDRDM(b)
 	base := randomRingElement()
 	var value ringElement
 
@@ -111,6 +114,7 @@ func BenchmarkInternalNTTArm64(b *testing.B) {
 }
 
 func BenchmarkInverseNTTArm64(b *testing.B) {
+	requireASIMDRDM(b)
 	base := randomRingElement()
 	input := nttElement(base)
 	internalNTTGeneric((*ringElement)(&input))

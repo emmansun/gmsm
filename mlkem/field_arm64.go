@@ -8,9 +8,17 @@ package mlkem
 
 import (
 	"crypto/sha3"
+
+	"github.com/emmansun/gmsm/internal/cpuid"
 )
 
 // NEON is mandatory on all ARMv8-A (arm64) cores; no runtime detection needed.
+//
+// The NTT-family kernels are the exception: they are built with SQRDMLAH, an
+// FEAT_RDM (ARMv8.1) instruction that baseline ASIMD on ARMv8.0 cores does not
+// implement. useASIMDRDM gates them, and the generic kernels of the same
+// convention take over when the feature is absent.
+var useASIMDRDM = cpuid.HasASIMDRDM
 
 // nttZetasL5L6Packed stores prepacked zetas for forward NTT tail layers.
 // Layout:
@@ -152,23 +160,43 @@ func ringCompressAndEncode1NEON(out []byte, f *ringElement)
 func rejUniformARM64(buf []byte, a *nttElement, j int) int
 
 func nttMul(out, lhs, rhs *nttElement) {
-	internalNTTMulNEON(out, lhs, rhs)
+	if useASIMDRDM {
+		internalNTTMulNEON(out, lhs, rhs)
+		return
+	}
+	nttMulGeneric(out, lhs, rhs)
 }
 
 func nttMulAcc(acc, lhs, rhs *nttElement) {
-	internalNTTMulAccNEON(acc, lhs, rhs)
+	if useASIMDRDM {
+		internalNTTMulAccNEON(acc, lhs, rhs)
+		return
+	}
+	nttMulAccGeneric(acc, lhs, rhs)
 }
 
 func internalNTT(f *ringElement) {
-	internalNTTNEON(f)
+	if useASIMDRDM {
+		internalNTTNEON(f)
+		return
+	}
+	internalNTTGeneric(f)
 }
 
 func nttMulAccKeyGen(acc, lhs, rhs *nttElement) {
-	internalNTTMulAccKeyGenNEON(acc, lhs, rhs)
+	if useASIMDRDM {
+		internalNTTMulAccKeyGenNEON(acc, lhs, rhs)
+		return
+	}
+	nttMulAccGeneric(acc, lhs, rhs)
 }
 
 func internalInverseNTT(f *nttElement) {
-	internalInverseNTTNEON(f)
+	if useASIMDRDM {
+		internalInverseNTTNEON(f)
+		return
+	}
+	internalInverseNTTGeneric(f)
 }
 
 func decodeAndDecompressU10(dst []ringElement, c []byte) {

@@ -6,6 +6,14 @@
 
 package mldsa
 
+import "github.com/emmansun/gmsm/internal/cpuid"
+
+// useASIMDRDM reports whether the NEON NTT kernels may be used. They are built
+// with SQRDMLAH, an FEAT_RDM (ARMv8.1) instruction that baseline ASIMD on
+// ARMv8.0 cores does not implement, so those cores fall back to the generic
+// kernels instead of trapping on an undefined instruction.
+var useASIMDRDM = cpuid.HasASIMDRDM
+
 var qMinusZetasMontgomeryARM64 [n]fieldElement
 var qMinusZetasMontgomeryL0ReorderedARM64 [128]fieldElement
 var zetasMontgomeryL6ReorderedARM64 [128]fieldElement
@@ -91,15 +99,27 @@ func makeHintPolyGamma32NEON(ct0, cs2, w, hint *fieldElement)
 func makeHintPolyGamma88NEON(ct0, cs2, w, hint *fieldElement)
 
 func nttMul(out, lhs, rhs *nttElement) {
-	nttMulNEON(lhs, rhs, out)
+	if useASIMDRDM {
+		nttMulNEON(lhs, rhs, out)
+		return
+	}
+	nttMulGeneric(out, lhs, rhs)
 }
 
 func nttMulAcc(acc, lhs, rhs *nttElement) {
-	nttMulAccNEON(lhs, rhs, acc)
+	if useASIMDRDM {
+		nttMulAccNEON(lhs, rhs, acc)
+		return
+	}
+	nttMulAccGeneric(acc, lhs, rhs)
 }
 
 func nttMatRowVecMul(dst, vec, matRow *nttElement, len int) {
-	nttMatRowVecMulNEON(dst, vec, matRow, len)
+	if useASIMDRDM {
+		nttMatRowVecMulNEON(dst, vec, matRow, len)
+		return
+	}
+	nttMatRowVecMulGeneric(dst, vec, matRow, len)
 }
 
 func polyAddAssign[T ~[n]fieldElement](dst, src *T) {
@@ -158,9 +178,17 @@ func vectorMakeHint(ct0, cs2, w, hint []ringElement, gamma2 uint32) {
 }
 
 func internalNTT(f *ringElement) {
-	internalNTTNEON(f)
+	if useASIMDRDM {
+		internalNTTNEON(f)
+		return
+	}
+	internalNTTGeneric(f)
 }
 
 func internalInverseNTT(f *nttElement) {
-	internalInverseNTTNEON(f)
+	if useASIMDRDM {
+		internalInverseNTTNEON(f)
+		return
+	}
+	internalInverseNTTGeneric(f)
 }

@@ -62,7 +62,9 @@ Unlike ML-KEM which uses $q = 3{,}329$ (fits in 16 bits), ML-DSA uses 32-bit fie
 
 **Vector width**: 128-bit V registers (4 × int32 per register)
 
-**Reduction strategy**: A mix of Montgomery (for NTT using `SQRDMULH`) and Barrett (for other operations). Since NEON lacks a direct 32-bit multiply-high, the implementation uses `SQRDMULH Vd.4S, Vn.4S, Vm.4S` (signed saturating rounding doubling multiply-high, producing the high 32 bits of 2×a×b) with twiddle constants pre-scaled by 1/2.
+**Reduction strategy**: A mix of Montgomery (for NTT using `SQRDMULH`) and Barrett (for other operations). Since NEON lacks a direct 32-bit multiply-high, the implementation uses `SQRDMULH Vd.4S, Vn.4S, Vm.4S` (signed saturating rounding doubling multiply-high, producing the high 32 bits of 2×a×b) with twiddle constants pre-scaled by 1/2. The Montgomery kernel folds the correction term in with `SQRDMLAH`, which needs `FEAT_RDM` (ARMv8.1) — see the dispatch note below. `SQRDMULH` itself is baseline ARMv8.0 despite the shared "RDM" letters; only the accumulating forms (`SQRDMLAH`/`SQRDMLSH`) require the extension.
+
+**Runtime dispatch**: `SQRDMLAH`/`SQRDMLSH` are `FEAT_RDM` (ARMv8.1) instructions; base ARMv8.0 cores such as Cortex-A53/A57/A72 do not implement them. Every kernel built from that macro (`nttMul`, `nttMulAcc`, `nttMatRowVecMul`, `internalNTT`, `internalInverseNTT`) is therefore gated on `cpuid.HasASIMDRDM` and falls back to the generic kernels instead of trapping on an undefined instruction. The remaining NEON kernels (`polyAddAssign`, `polySubAssign`, `polyInfinityNorm*`, `decomposeSubToR0*`, `useHintPoly*`, `makeHintPoly*`, encoders) use baseline ASIMD only and stay unconditional. The gate list is kept honest by a source-level test (`TestNEONRDMKernelsAreDispatched`), which decodes the `WORD` encodings in `field_arm64.s`, resolves the `#define` macros transitively and fails if a kernel containing `SQRDMLAH`/`SQRDMLSH` is not dispatched through `useASIMDRDM`.
 
 **Key operations**:
 
@@ -96,6 +98,7 @@ Unlike ML-KEM which uses $q = 3{,}329$ (fits in 16 bits), ML-DSA uses 32-bit fie
   |-------------|------|-------|
   | `SSHR Vd.4S, Vn.4S, #31` | `0x4F_(64-31)_04_dn` = `0x4F210464` | sign mask (d=V4, n=V3) |
   | `SQRDMULH Vd.4S, Vn.4S, Vm.4S` | `0x6E_mm_B4_dn` | m,d,n = 5-bit reg nums |
+  | `SQRDMLAH Vd.4S, Vn.4S, Vm.4S` | `0x6E_mm_84_dn` | requires `FEAT_RDM` (ARMv8.1) |
   | `CMHI Va.S4, Vb.S4, Vc.S4` | `0x6E_cc_3C_ab` | unsigned higher |
   | `VUMAXV Sd, Vn.4S` | `0x6EB1A3BC` | reduce max d=S28, n=V27 |
 

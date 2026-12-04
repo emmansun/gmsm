@@ -36,7 +36,7 @@ The hot path (`field_*.go` / `field_*.s`) is optimized with SIMD assembly for fi
 
 **Vector width**: 128-bit V registers (8 × int16 per register)
 
-**Reduction strategy**: Montgomery multiplication using `SQRDMULH` (signed saturating rounding doubling multiply-high), which approximates the high 16 bits of the product with a correction factor baked into the twiddle table.
+**Reduction strategy**: Montgomery multiplication using `SQRDMULH` (signed saturating rounding doubling multiply-high), which approximates the high 16 bits of the product with a correction factor baked into the twiddle table. The correction term is folded in with `SQRDMLAH`, which requires `FEAT_RDM` (ARMv8.1); `SQRDMULH` itself is baseline ARMv8.0 despite the shared "RDM" letters.
 
 **Key operations**:
 - **NTT/INTT**: 7-layer butterfly network. Layers 1–5 use precomputed twiddle tables interleaved for NEON's 2-load-per-cycle throughput.
@@ -48,8 +48,11 @@ The hot path (`field_*.go` / `field_*.s`) is optimized with SIMD assembly for fi
 **Architecture notes**: Some instructions are encoded with `WORD` directives to work around Go assembler limitations:
 - `UMULL`/`UMULL2`: Encoded as `WORD $(0x...)` (Go asm lacks these mnemonics)
 - `VBIC` (vector AND-NOT): Encoded as `WORD $(0x4E601C00 | ...)`
+- `SQRDMLAH` (Montgomery correction accumulate): `WORD $(0x6e5f86d5)`, `FEAT_RDM` only
 
-**Parallelism**: Processes 8 coefficients per instruction. Targets ARMv8-A (all 64-bit ARM cores).
+**Runtime dispatch**: the NTT family (`nttMul`, `nttMulAcc`, `nttMulAccKeyGen`, `internalNTT`, `internalInverseNTT`) is gated on `cpuid.HasASIMDRDM`, because baseline ARMv8.0 cores such as Cortex-A53/A57/A72 do not implement `SQRDMLAH` and would trap on it. When the feature is absent the whole NTT family switches to the generic kernels together, so the domain convention stays self-consistent. The remaining NEON kernels (CBD sampling, rejection sampling, compress/decompress) use baseline ASIMD and stay unconditional. A source-level test (`TestNEONRDMKernelsAreDispatched`) decodes the `WORD` encodings in `field_arm64.s`, resolves the `#define` macros transitively and fails if a kernel containing `SQRDMLAH`/`SQRDMLSH` is not dispatched through `useASIMDRDM`.
+
+**Parallelism**: Processes 8 coefficients per instruction. Targets ARMv8-A (all 64-bit ARM cores); the NTT family additionally requires `FEAT_RDM`.
 
 
 ### LoongArch64 — LASX (`field_loong64.s`)

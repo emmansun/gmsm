@@ -27,7 +27,7 @@ loop:
 	WORD $0x4ea29c14                  // MUL   V20.S4, V0.S4, V2.S4
 	WORD $0x6ea2b415                  // SQRDMULH V21.S4, V0.S4, V2.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9e96                  // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                  // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                  // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                  // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                  // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16    // q if underflow, else 0
@@ -37,7 +37,7 @@ loop:
 	WORD $0x4ea39c34                  // MUL   V20.S4, V1.S4, V3.S4
 	WORD $0x6ea3b435                  // SQRDMULH V21.S4, V1.S4, V3.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9e96                  // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                  // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                  // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                  // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                  // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16    // q if underflow, else 0
@@ -73,7 +73,7 @@ loop:
 	WORD $0x4ea29c14                  // MUL   V20.S4, V0.S4, V2.S4
 	WORD $0x6ea2b415                  // SQRDMULH V21.S4, V0.S4, V2.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9e96                  // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                  // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                  // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                  // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                  // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16    // q if underflow, else 0
@@ -83,7 +83,7 @@ loop:
 	WORD $0x4ea39c34                  // MUL   V20.S4, V1.S4, V3.S4
 	WORD $0x6ea3b435                  // SQRDMULH V21.S4, V1.S4, V3.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9e96                  // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                  // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                  // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                  // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                  // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16    // q if underflow, else 0
@@ -276,7 +276,7 @@ poly_inf_norm_signed_loop:
 	WORD $0x4ea19c14                        \ // MUL   V20.S4, V0.S4, V1.S4
 	WORD $0x6ea1b415                        \ // SQRDMULH V21.S4, V0.S4, V1.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9e96                        \ // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                        \ // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                        \ // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                        \ // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                        \ // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16          \ // q if underflow, else 0
@@ -292,7 +292,7 @@ poly_inf_norm_signed_loop:
 #define BUTTERFLY01_Z7                      \
 	WORD $0x6ea1b4f5                        \ // SQRDMULH V21.S4, V7.S4, V1.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9c36                        \ // MUL   V22.S4, V1.S4, V30.S4
-	WORD $0x6e9f86d5                        \ // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                        \ // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                        \ // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                        \ // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16          \ // q if underflow, else 0
@@ -324,7 +324,7 @@ poly_inf_norm_signed_loop:
 	WORD $0x4ea19cf4                        \ // MUL   V20.S4, V7.S4, V1.S4
 	WORD $0x6ea1b4f5                        \ // SQRDMULH V21.S4, V7.S4, V1.S4 (hi' = Round(2*hi))
 	WORD $0x4ebe9e96                        \ // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                        \ // SQRDMALH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
+	WORD $0x6e9f86d5                        \ // SQRDMLAH V21.S4, V22.S4, V31.S4 (raw = Round(2*corr) + hi')
 	WORD $0x4f3f06b5                        \ // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                        \ // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16          \ // q if underflow, else 0
@@ -1984,7 +1984,7 @@ mvmChunkLoop:
 	WORD $0x4ea29c14                   // MUL   V20.S4, V0.S4, V2.S4
 	WORD $0x6ea2b415                   // SQRDMULH V21.S4, V0.S4, V2.S4
 	WORD $0x4ebe9e96                   // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                   // SQRDMALH V21.S4, V22.S4, V31.S4
+	WORD $0x6e9f86d5                   // SQRDMLAH V21.S4, V22.S4, V31.S4
 	WORD $0x4f3f06b5                   // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                   // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16
@@ -1994,7 +1994,7 @@ mvmChunkLoop:
 	WORD $0x4ea39c34                   // MUL   V20.S4, V1.S4, V3.S4
 	WORD $0x6ea3b435                   // SQRDMULH V21.S4, V1.S4, V3.S4
 	WORD $0x4ebe9e96                   // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                   // SQRDMALH V21.S4, V22.S4, V31.S4
+	WORD $0x6e9f86d5                   // SQRDMLAH V21.S4, V22.S4, V31.S4
 	WORD $0x4f3f06b5                   // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                   // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16
@@ -2015,7 +2015,7 @@ mvmAccumulate:
 	WORD $0x4ea29c14                   // MUL   V20.S4, V0.S4, V2.S4
 	WORD $0x6ea2b415                   // SQRDMULH V21.S4, V0.S4, V2.S4
 	WORD $0x4ebe9e96                   // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                   // SQRDMALH V21.S4, V22.S4, V31.S4
+	WORD $0x6e9f86d5                   // SQRDMLAH V21.S4, V22.S4, V31.S4
 	WORD $0x4f3f06b5                   // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                   // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16
@@ -2025,7 +2025,7 @@ mvmAccumulate:
 	WORD $0x4ea39c34                   // MUL   V20.S4, V1.S4, V3.S4
 	WORD $0x6ea3b435                   // SQRDMULH V21.S4, V1.S4, V3.S4
 	WORD $0x4ebe9e96                   // MUL   V22.S4, V20.S4, V30.S4
-	WORD $0x6e9f86d5                   // SQRDMALH V21.S4, V22.S4, V31.S4
+	WORD $0x6e9f86d5                   // SQRDMLAH V21.S4, V22.S4, V31.S4
 	WORD $0x4f3f06b5                   // VSSHR V21.S4, V21.S4, #1
 	WORD $0x4f2106b8                   // VSSHR V24.S4, V21.S4, #31
 	VAND V31.B16, V24.B16, V24.B16

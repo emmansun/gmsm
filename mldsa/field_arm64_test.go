@@ -11,7 +11,17 @@ import (
 	"testing"
 )
 
+// requireASIMDRDM skips tests that execute NEON kernels built with SQRDMLAH,
+// which requires FEAT_RDM (ARMv8.1); baseline ARMv8.0 cores trap on it.
+func requireASIMDRDM(tb testing.TB) {
+	tb.Helper()
+	if !useASIMDRDM {
+		tb.Skip("CPU does not implement FEAT_RDM (ARMv8.1); skipping NEON kernel")
+	}
+}
+
 func TestNTTMulNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 64 {
 		var lhs, rhs, got, want nttElement
 		for i := range lhs {
@@ -31,6 +41,7 @@ func TestNTTMulNEONMatchesGeneric(t *testing.T) {
 }
 
 func TestNTTMulAccNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 64 {
 		var lhs, rhs, got, want nttElement
 		for i := range lhs {
@@ -53,6 +64,7 @@ func TestNTTMulAccNEONMatchesGeneric(t *testing.T) {
 }
 
 func TestInternalNTTNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 32 {
 		var got, want ringElement
 		for i := range got {
@@ -73,6 +85,7 @@ func TestInternalNTTNEONMatchesGeneric(t *testing.T) {
 }
 
 func TestInternalInverseNTTNEONMatchesGeneric(t *testing.T) {
+	requireASIMDRDM(t)
 	for range 32 {
 		var got, want nttElement
 		for i := range got {
@@ -317,6 +330,63 @@ func TestMakeHintPolyGamma88NEON(t *testing.T) {
 
 		if got != want {
 			t.Fatalf("makeHintPolyGamma88NEON mismatch on iteration %d", i)
+		}
+	}
+}
+
+// TestNTTDispatchFallback pins the dispatch variable to the state of an
+// ARMv8.0 host and checks that every gated entry point selects the generic
+// kernels. This covers the feature-absent path on hardware that cannot
+// exercise it, and would fail if a kernel were reconnected unconditionally.
+func TestNTTDispatchFallback(t *testing.T) {
+	restore := useASIMDRDM
+	useASIMDRDM = false
+	t.Cleanup(func() { useASIMDRDM = restore })
+
+	for range 8 {
+		lhs := nttElement(randomRingElement())
+		rhs := nttElement(randomRingElement())
+
+		var got, want nttElement
+		nttMul(&got, &lhs, &rhs)
+		nttMulGeneric(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatal("nttMul did not fall back to the generic kernel")
+		}
+
+		accGot, accWant := got, got
+		nttMulAcc(&accGot, &lhs, &rhs)
+		nttMulAccGeneric(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatal("nttMulAcc did not fall back to the generic kernel")
+		}
+
+		var vec, mat [3]nttElement
+		for i := range vec {
+			vec[i] = nttElement(randomRingElement())
+			mat[i] = nttElement(randomRingElement())
+		}
+		var dstGot, dstWant nttElement
+		nttMatRowVecMul(&dstGot, &vec[0], &mat[0], len(vec))
+		nttMatRowVecMulGeneric(&dstWant, &vec[0], &mat[0], len(vec))
+		if dstGot != dstWant {
+			t.Fatal("nttMatRowVecMul did not fall back to the generic kernel")
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTT(&fGot)
+		internalNTTGeneric(&fWant)
+		if fGot != fWant {
+			t.Fatal("internalNTT did not fall back to the generic kernel")
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTT(&invGot)
+		internalInverseNTTGeneric(&invWant)
+		if invGot != invWant {
+			t.Fatal("internalInverseNTT did not fall back to the generic kernel")
 		}
 	}
 }

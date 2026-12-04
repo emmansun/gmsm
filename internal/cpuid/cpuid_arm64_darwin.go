@@ -9,9 +9,12 @@ import "github.com/emmansun/gmsm/internal/deps/cpu"
 // Apple Silicon M1 supports to be available as a minimal set of features
 // to all Go programs running on darwin/arm64.
 var (
-	HasSM4     = cpu.ARM64.HasSM4
-	HasAES     = true
-	HasGFMUL   = true
-	HasGFNI    = false
-	HasVPMSUMD = false
+	HasSM4   = cpu.ARM64.HasSM4
+	HasAES   = true
+	HasGFMUL = true
+	// Every Apple Silicon core implements FEAT_RDM (ARMv8.1), and deps/cpu
+	// performs no feature detection on darwin, so assume it is available.
+	HasASIMDRDM = true
+	HasGFNI     = false
+	HasVPMSUMD  = false
 )
