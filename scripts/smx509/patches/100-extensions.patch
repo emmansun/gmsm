@@ -225,10 +225,10 @@ index e69de29..aa3d054 100644
 
 diff --git "a/smx509/csr_rsp.go" "b/smx509/csr_rsp.go"
 new file mode 100644
-index e69de29..55e83eb 100644
+index e69de29..1d260d8 100644
 --- /dev/null
 +++ "b/smx509/csr_rsp.go"
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,149 @@
 +// Marshal & Parse CSRResponse which is defined in GM/T 0092-2020
 +// Specification of certificate request syntax based on SM2 cryptographic algorithm.
 +
@@ -279,6 +279,9 @@ index e69de29..55e83eb 100644
 +		signCerts[i] = signCert
 +	}
 +
++	if len(signCerts) == 0 {
++		return result, errors.New("x509: no sign certificate")
++	}
 +	if !signPrivateKey.PublicKey.Equal(signCerts[0].PublicKey) {
 +		return result, errors.New("x509: sign cert public key mismatch")
 +	}

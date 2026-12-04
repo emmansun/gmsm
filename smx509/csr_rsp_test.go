@@ -166,3 +166,18 @@ func TestMarshalCSRResponse(t *testing.T) {
 		t.Errorf("Unexpected error: %v", err)
 	}
 }
+
+// TestParseCSRResponseEmptySignCertificates verifies that a CSRResponse with an
+// empty sign certificate set is rejected instead of panicking when the parsed
+// set is indexed.
+func TestParseCSRResponseEmptySignCertificates(t *testing.T) {
+	signPrivKey, err := sm2.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// SEQUENCE { signCerts SET {} }
+	der := []byte{0x30, 0x02, 0x31, 0x00}
+	if _, err := x509.ParseCSRResponse(signPrivKey, der); err == nil || err.Error() != "x509: no sign certificate" {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}

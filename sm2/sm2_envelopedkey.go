@@ -33,7 +33,7 @@ var (
 // This implementation follows GB/T 35276-2017, uses SM4 cipher to encrypt sm2 private key.
 // Please note the standard did NOT clarify if the ECB mode requires padding or not.
 //
-// This function can be used in CSRResponse.encryptedPrivateKey, reference GM/T 0092-2020 
+// This function can be used in CSRResponse.encryptedPrivateKey, reference GM/T 0092-2020
 // Specification of certificate request syntax based on SM2 cryptographic algorithm.
 func MarshalEnvelopedPrivateKey(rand io.Reader, pub *ecdsa.PublicKey, tobeEnveloped *PrivateKey) ([]byte, error) {
 	// encrypt sm2 private key
@@ -144,9 +144,15 @@ func ParseEnvelopedPrivateKey(priv *PrivateKey, enveloped []byte) (*PrivateKey, 
 	}
 	mode := cipher.NewECBDecrypter(block)
 	bytes := encryptedPrivateKey.RightAlign()
+	// CryptBlocks panics when the input is not a whole number of blocks, and the
+	// length comes straight from the attacker controlled BIT STRING. Padding of
+	// the plaintext would not help either: NewPrivateKey only accepts the exact
+	// private key size, so a padded ciphertext is rejected below anyway.
+	if len(bytes)%block.BlockSize() != 0 {
+		return nil, errors.New("sm2: invalid encrypted private key length")
+	}
 	plaintext := make([]byte, len(bytes))
 	mode.CryptBlocks(plaintext, bytes)
-	// Do we need to check length in order to be compatible with some implementations with padding?
 	sm2Key, err := NewPrivateKey(plaintext)
 	if err != nil {
 		return nil, err

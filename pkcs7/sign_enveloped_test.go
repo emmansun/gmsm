@@ -307,3 +307,47 @@ func TestCreateSignedEvnvelopedData(t *testing.T) {
 		}
 	}
 }
+
+func TestSignedAndEnvelopedDataAddRecipientInvalidArguments(t *testing.T) {
+	rootCert, err := createTestCertificateByIssuer("PKCS7 Test Root CA", nil, smx509.SM2WithSM3, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privKey := make([]byte, 32)
+	sm2Key, ok := (*rootCert.PrivateKey).(*sm2.PrivateKey)
+	if !ok {
+		t.Fatal("should be sm2 private key")
+	}
+	sm2Key.D.FillBytes(privKey)
+
+	saed, err := NewSMSignedAndEnvelopedData(privKey, pkcs.SM4CBC)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		saed *SignedAndEnvelopedData
+		cert *smx509.Certificate
+		want string
+	}{
+		{"nil certificate", saed, nil, "pkcs7: nil recipient certificate"},
+		{"zero value signed enveloped data", &SignedAndEnvelopedData{}, rootCert.Certificate, "pkcs7: signed enveloped data is not initialized"},
+	}
+	for _, tt := range tests {
+		if err := tt.saed.AddRecipient(tt.cert); err == nil || err.Error() != tt.want {
+			t.Errorf("%s: expected %q, got %v", tt.name, tt.want, err)
+		}
+	}
+
+	// The well formed call must still add the recipient and finish the structure.
+	if err := saed.AddSigner(rootCert.Certificate, *rootCert.PrivateKey); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := saed.AddRecipient(rootCert.Certificate); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := saed.Finish(); err != nil {
+		t.Fatalf("cannot finish signed enveloped data: %v", err)
+	}
+}

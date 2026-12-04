@@ -2,7 +2,6 @@ package pkcs7
 
 import (
 	"bytes"
-	x509 "github.com/emmansun/gmsm/smx509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
@@ -10,6 +9,8 @@ import (
 	"math/big"
 	"os"
 	"testing"
+
+	x509 "github.com/emmansun/gmsm/smx509"
 
 	"github.com/emmansun/gmsm/pkcs"
 	"github.com/emmansun/gmsm/sm2"
@@ -37,7 +38,7 @@ func TestRecipientInfo(t *testing.T) {
 	}
 
 	recipientInfo.IssuerAndSerialNumber = issuerAndSerial{
-		IssuerName: asn1.RawValue{},
+		IssuerName:   asn1.RawValue{},
 		SerialNumber: big.NewInt(123456),
 	}
 	bytes, err = asn1.Marshal(recipientInfo)
@@ -297,5 +298,46 @@ func TestEnvelopeMessageCFCA(t *testing.T) {
 				t.Errorf("encrypted data does not match plaintext:\n\tExpected: %s\n\tActual: %s", plaintext, result)
 			}
 		}
+	}
+}
+
+func TestAddRecipientInvalidArguments(t *testing.T) {
+	cert, err := createTestCertificate(smx509.SM2WithSM3, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, err := NewSM2EnvelopedData(pkcs.SM4CBC, []byte("Hello Secret World!"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encryptKeyFunc := func(cert *smx509.Certificate, key []byte) ([]byte, error) {
+		return ed.session.EncryptdDataKey(key, cert, nil)
+	}
+
+	tests := []struct {
+		name    string
+		ed      *EnvelopedData
+		cert    *smx509.Certificate
+		version int
+		fn      func(*smx509.Certificate, []byte) ([]byte, error)
+		want    string
+	}{
+		{"invalid version", ed, cert.Certificate, 3, encryptKeyFunc, "pkcs7: invalid recipient version"},
+		{"nil certificate", ed, nil, 0, encryptKeyFunc, "pkcs7: nil recipient certificate"},
+		{"nil key encryption function", ed, cert.Certificate, 0, nil, "pkcs7: nil data key encryption function"},
+		{"zero value enveloped data", &EnvelopedData{}, cert.Certificate, 0, encryptKeyFunc, "pkcs7: enveloped data has no data key"},
+	}
+	for _, tt := range tests {
+		if err := tt.ed.AddRecipient(tt.cert, tt.version, tt.fn); err == nil || err.Error() != tt.want {
+			t.Errorf("%s: expected %q, got %v", tt.name, tt.want, err)
+		}
+	}
+
+	// The well formed call must still add the recipient and finish the structure.
+	if err := ed.AddRecipient(cert.Certificate, 0, encryptKeyFunc); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := ed.Finish(); err != nil {
+		t.Fatalf("cannot finish enveloped data: %v", err)
 	}
 }

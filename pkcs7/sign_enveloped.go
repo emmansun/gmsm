@@ -260,6 +260,14 @@ func (saed *SignedAndEnvelopedData) AddCertificate(cert *smx509.Certificate) {
 
 // AddRecipient adds a recipient to the payload
 func (saed *SignedAndEnvelopedData) AddRecipient(recipient *smx509.Certificate) error {
+	// A nil certificate would panic in the session, and the zero value
+	// SignedAndEnvelopedData has neither a session nor a content encryption key.
+	if recipient == nil {
+		return errors.New("pkcs7: nil recipient certificate")
+	}
+	if saed.session == nil || len(saed.cek) == 0 {
+		return errors.New("pkcs7: signed enveloped data is not initialized")
+	}
 	encryptedKey, err := saed.session.EncryptdDataKey(saed.cek, recipient, nil)
 	if err != nil {
 		return err
