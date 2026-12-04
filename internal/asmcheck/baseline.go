@@ -133,7 +133,7 @@ func CheckBaselineTwin(asmPath, basePath string) ([]string, error) {
 	if want := BaselinePath(asmPath); filepath.Base(basePath) != filepath.Base(want) {
 		return nil, fmt.Errorf("asmcheck: the baseline twin of %s must be called %s, not %s", asmPath, filepath.Base(want), filepath.Base(basePath))
 	}
-	src, err := os.ReadFile(asmPath)
+	src, err := os.ReadFile(asmPath) // #nosec G304 -- the caller names a checked-in source file
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func CheckBaselineTwin(asmPath, basePath string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(basePath)
+	raw, err := os.ReadFile(basePath) // #nosec G304 -- as above, both paths are package sources
 	if err != nil {
 		return nil, err
 	}

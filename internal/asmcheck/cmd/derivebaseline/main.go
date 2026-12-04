@@ -26,7 +26,7 @@ func main() {
 	for _, dir := range os.Args[1:] {
 		src := filepath.Join(dir, "field_arm64.s")
 		dst := asmcheck.BaselinePath(src)
-		in, err := os.ReadFile(src)
+		in, err := os.ReadFile(src) // #nosec G304 G703 -- a developer-supplied package directory inside the repository
 		if err != nil {
 			fatal(err)
 		}
@@ -34,7 +34,7 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		if err := os.WriteFile(dst, out, 0o644); err != nil {
+		if err := os.WriteFile(dst, out, 0o644); err != nil { // #nosec G306 G703 -- generated sources are world-readable like the rest of the tree
 			fatal(err)
 		}
 		fmt.Printf("wrote %s (%d bytes)\n", dst, len(out))
