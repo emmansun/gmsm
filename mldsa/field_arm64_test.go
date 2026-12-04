@@ -335,8 +335,8 @@ func TestMakeHintPolyGamma88NEON(t *testing.T) {
 }
 
 // TestNTTDispatchFallback pins the dispatch variable to the state of an
-// ARMv8.0 host and checks that every gated entry point selects the generic
-// kernels. This covers the feature-absent path on hardware that cannot
+// ARMv8.0 host and checks that every gated entry point selects its baseline
+// NEON twin. This covers the feature-absent path on hardware that cannot
 // exercise it, and would fail if a kernel were reconnected unconditionally.
 func TestNTTDispatchFallback(t *testing.T) {
 	restore := useASIMDRDM
@@ -351,14 +351,14 @@ func TestNTTDispatchFallback(t *testing.T) {
 		nttMul(&got, &lhs, &rhs)
 		nttMulGeneric(&want, &lhs, &rhs)
 		if got != want {
-			t.Fatal("nttMul did not fall back to the generic kernel")
+			t.Fatal("nttMul did not fall back to the baseline twin")
 		}
 
 		accGot, accWant := got, got
 		nttMulAcc(&accGot, &lhs, &rhs)
 		nttMulAccGeneric(&accWant, &lhs, &rhs)
 		if accGot != accWant {
-			t.Fatal("nttMulAcc did not fall back to the generic kernel")
+			t.Fatal("nttMulAcc did not fall back to the baseline twin")
 		}
 
 		var vec, mat [3]nttElement
@@ -370,7 +370,7 @@ func TestNTTDispatchFallback(t *testing.T) {
 		nttMatRowVecMul(&dstGot, &vec[0], &mat[0], len(vec))
 		nttMatRowVecMulGeneric(&dstWant, &vec[0], &mat[0], len(vec))
 		if dstGot != dstWant {
-			t.Fatal("nttMatRowVecMul did not fall back to the generic kernel")
+			t.Fatal("nttMatRowVecMul did not fall back to the baseline twin")
 		}
 
 		f := randomRingElement()
@@ -378,7 +378,7 @@ func TestNTTDispatchFallback(t *testing.T) {
 		internalNTT(&fGot)
 		internalNTTGeneric(&fWant)
 		if fGot != fWant {
-			t.Fatal("internalNTT did not fall back to the generic kernel")
+			t.Fatal("internalNTT did not fall back to the baseline twin")
 		}
 
 		in := nttElement(f)
@@ -386,7 +386,61 @@ func TestNTTDispatchFallback(t *testing.T) {
 		internalInverseNTT(&invGot)
 		internalInverseNTTGeneric(&invWant)
 		if invGot != invWant {
-			t.Fatal("internalInverseNTT did not fall back to the generic kernel")
+			t.Fatal("internalInverseNTT did not fall back to the baseline twin")
+		}
+	}
+}
+
+// TestNTTBaselineTwinMatchesGeneric drives the SQRDMULH+VADD twins directly.
+// Unlike the FEAT_RDM tests above it needs no FEAT_RDM, so the derived kernels
+// are covered on ARMv8.0 cores as well.
+func TestNTTBaselineTwinMatchesGeneric(t *testing.T) {
+	for i := range 16 {
+		var lhs, rhs, got, want nttElement
+		for j := range lhs {
+			lhs[j] = fieldElement(mathrand.IntN(q))
+			rhs[j] = fieldElement(mathrand.IntN(q))
+		}
+
+		nttMulBaseNEON(&lhs, &rhs, &got)
+		nttMulGeneric(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatalf("iter=%d: nttMulBaseNEON mismatch", i)
+		}
+
+		accGot, accWant := got, got
+		nttMulAccBaseNEON(&lhs, &rhs, &accGot)
+		nttMulAccGeneric(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatalf("iter=%d: nttMulAccBaseNEON mismatch", i)
+		}
+
+		var vec, mat [3]nttElement
+		for j := range vec {
+			vec[j] = nttElement(randomRingElement())
+			mat[j] = nttElement(randomRingElement())
+		}
+		var dstGot, dstWant nttElement
+		nttMatRowVecMulBaseNEON(&dstGot, &vec[0], &mat[0], len(vec))
+		nttMatRowVecMulGeneric(&dstWant, &vec[0], &mat[0], len(vec))
+		if dstGot != dstWant {
+			t.Fatalf("iter=%d: nttMatRowVecMulBaseNEON mismatch", i)
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTTBaseNEON(&fGot)
+		internalNTTGeneric(&fWant)
+		if fGot != fWant {
+			t.Fatalf("iter=%d: internalNTTBaseNEON mismatch", i)
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTTBaseNEON(&invGot)
+		internalInverseNTTGeneric(&invWant)
+		if invGot != invWant {
+			t.Fatalf("iter=%d: internalInverseNTTBaseNEON mismatch", i)
 		}
 	}
 }

@@ -1976,9 +1976,10 @@ func BenchmarkSamplePolyCBD3(b *testing.B) {
 }
 
 // TestNTTDispatchFallback pins the dispatch variable to the state of an
-// ARMv8.0 host and checks that every gated entry point selects the generic
-// kernels. The generic NTT family keeps its own convention, so the results are
-// compared against the generic kernels rather than against the NEON ones.
+// ARMv8.0 host and checks that every gated entry point selects its baseline
+// NEON twin. The twins keep the Montgomery convention of the FEAT_RDM kernels,
+// so the scalar Montgomery kernels are the reference; the keygen variant is
+// plain-domain on every architecture and references the generic kernel.
 func TestNTTDispatchFallback(t *testing.T) {
 	restore := useASIMDRDM
 	useASIMDRDM = false
@@ -1990,39 +1991,86 @@ func TestNTTDispatchFallback(t *testing.T) {
 
 		var got, want nttElement
 		nttMul(&got, &lhs, &rhs)
-		nttMulGeneric(&want, &lhs, &rhs)
+		nttMontMul(&want, &lhs, &rhs)
 		if got != want {
-			t.Fatalf("iter=%d: nttMul did not fall back to the generic kernel", i)
+			t.Fatalf("iter=%d: nttMul did not fall back to the baseline twin", i)
 		}
 
 		accGot, accWant := got, got
 		nttMulAcc(&accGot, &lhs, &rhs)
-		nttMulAccGeneric(&accWant, &lhs, &rhs)
+		nttMontMulAcc(&accWant, &lhs, &rhs)
 		if accGot != accWant {
-			t.Fatalf("iter=%d: nttMulAcc did not fall back to the generic kernel", i)
+			t.Fatalf("iter=%d: nttMulAcc did not fall back to the baseline twin", i)
 		}
 
 		kgGot, kgWant := got, got
 		nttMulAccKeyGen(&kgGot, &lhs, &rhs)
 		nttMulAccGeneric(&kgWant, &lhs, &rhs)
 		if kgGot != kgWant {
-			t.Fatalf("iter=%d: nttMulAccKeyGen did not fall back to the generic kernel", i)
+			t.Fatalf("iter=%d: nttMulAccKeyGen did not fall back to the baseline twin", i)
 		}
 
 		f := randomRingElement()
 		fGot, fWant := f, f
 		internalNTT(&fGot)
-		internalNTTGeneric(&fWant)
+		internalMontNTT(&fWant)
 		if fGot != fWant {
-			t.Fatalf("iter=%d: internalNTT did not fall back to the generic kernel", i)
+			t.Fatalf("iter=%d: internalNTT did not fall back to the baseline twin", i)
 		}
 
 		in := nttElement(f)
 		invGot, invWant := in, in
 		internalInverseNTT(&invGot)
-		internalInverseNTTGeneric(&invWant)
+		internalMontInverseNTT(&invWant)
 		if invGot != invWant {
-			t.Fatalf("iter=%d: internalInverseNTT did not fall back to the generic kernel", i)
+			t.Fatalf("iter=%d: internalInverseNTT did not fall back to the baseline twin", i)
+		}
+	}
+}
+
+// TestNTTBaselineTwinMatchesMontgomery drives the SQRDMULH+VADD twins directly.
+// Unlike the FEAT_RDM tests above it needs no FEAT_RDM, so the derived kernels
+// are covered on ARMv8.0 cores as well.
+func TestNTTBaselineTwinMatchesMontgomery(t *testing.T) {
+	for i := 0; i < 16; i++ {
+		lhs := nttElement(randomRingElement())
+		rhs := nttElement(randomRingElement())
+
+		var got, want nttElement
+		internalNTTMulBaseNEON(&got, &lhs, &rhs)
+		nttMontMul(&want, &lhs, &rhs)
+		if got != want {
+			t.Fatalf("iter=%d: internalNTTMulBaseNEON mismatch", i)
+		}
+
+		accGot, accWant := got, got
+		internalNTTMulAccBaseNEON(&accGot, &lhs, &rhs)
+		nttMontMulAcc(&accWant, &lhs, &rhs)
+		if accGot != accWant {
+			t.Fatalf("iter=%d: internalNTTMulAccBaseNEON mismatch", i)
+		}
+
+		kgGot, kgWant := got, got
+		internalNTTMulAccKeyGenBaseNEON(&kgGot, &lhs, &rhs)
+		nttMulAccGeneric(&kgWant, &lhs, &rhs)
+		if kgGot != kgWant {
+			t.Fatalf("iter=%d: internalNTTMulAccKeyGenBaseNEON mismatch", i)
+		}
+
+		f := randomRingElement()
+		fGot, fWant := f, f
+		internalNTTBaseNEON(&fGot)
+		internalMontNTT(&fWant)
+		if fGot != fWant {
+			t.Fatalf("iter=%d: internalNTTBaseNEON mismatch", i)
+		}
+
+		in := nttElement(f)
+		invGot, invWant := in, in
+		internalInverseNTTBaseNEON(&invGot)
+		internalMontInverseNTT(&invWant)
+		if invGot != invWant {
+			t.Fatalf("iter=%d: internalInverseNTTBaseNEON mismatch", i)
 		}
 	}
 }

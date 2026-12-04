@@ -14,19 +14,20 @@ import (
 )
 
 // diffDispatchAvailable reports whether the runtime dispatch engages on this
-// host. The remaining NEON kernels (compress/encode, CBD, rejection sampling)
-// are unconditional, but the NTT family needs FEAT_RDM, so the diff suites are
-// skipped on ARMv8.0 cores.
-func diffDispatchAvailable() bool { return useASIMDRDM }
+// host. The uncompressed NEON kernels are unconditional and the NTT family now
+// has a baseline twin, so the diff suites run on every arm64 core.
+func diffDispatchAvailable() bool { return true }
 
 // diffMontMulConvention reports whether the NTT-domain multiplication and
 // inverse-NTT kernels follow the scalar Montgomery convention of
 // field_mont.go (true) or the generic kernels' plain convention (false).
 func diffMontMulConvention() bool { return true }
 
-// diffForceDispatch pins the dispatch variable to the accelerated path.
+// diffForceDispatch pins the dispatch variable to the fastest kernel the host
+// supports: the SQRDMLAH twin when FEAT_RDM is present, the SQRDMULH+VADD twin
+// otherwise.
 func diffForceDispatch(t testing.TB) {
-	diff.WithValue(t, &useASIMDRDM, true)
+	diff.WithValue(t, &useASIMDRDM, cpuid.HasASIMDRDM)
 }
 
 // diffRejUniform is the arch-neutral handle for the arm64
@@ -47,8 +48,11 @@ func checkDispatch(t *testing.T) {
 func diffCheckRequiredKernel(t *testing.T, name string) {
 	switch name {
 	case "mlkem-neon":
-		if !useASIMDRDM {
-			t.Errorf("kernel %q required but FEAT_RDM is unavailable on this host", name)
+		// The dispatch always lands on a NEON kernel; FEAT_RDM only selects
+		// between the two twins, so any disagreement with the CPU report means
+		// the dispatch variable was left pinned by another test.
+		if useASIMDRDM != cpuid.HasASIMDRDM {
+			t.Errorf("kernel %q required but the dispatch is pinned to %v while the CPU reports %v", name, useASIMDRDM, cpuid.HasASIMDRDM)
 		}
 	}
 }

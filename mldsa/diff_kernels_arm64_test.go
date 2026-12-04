@@ -13,14 +13,16 @@ import (
 	"github.com/emmansun/gmsm/internal/cryptotest/diff"
 )
 
-// diffDispatchAvailable reports whether the runtime dispatch engages on
-// this host; the NEON NTT kernels are only reachable when FEAT_RDM is
-// present, so the diff suites are skipped on ARMv8.0 cores.
-func diffDispatchAvailable() bool { return useASIMDRDM }
+// diffDispatchAvailable reports whether the runtime dispatch engages on this
+// host. The dispatch always lands on a NEON kernel on arm64; FEAT_RDM only
+// decides which twin runs, so the diff suites no longer skip on ARMv8.0 cores.
+func diffDispatchAvailable() bool { return true }
 
-// diffForceDispatch pins the dispatch variable to the accelerated path.
+// diffForceDispatch pins the dispatch variable to the fastest kernel the host
+// supports: the SQRDMLAH twin when FEAT_RDM is present, the SQRDMULH+VADD twin
+// otherwise.
 func diffForceDispatch(t testing.TB) {
-	diff.WithValue(t, &useASIMDRDM, true)
+	diff.WithValue(t, &useASIMDRDM, cpuid.HasASIMDRDM)
 }
 
 // checkDispatch asserts that the dispatch variable matches the CPU
@@ -35,8 +37,11 @@ func checkDispatch(t *testing.T) {
 func diffCheckRequiredKernel(t *testing.T, name string) {
 	switch name {
 	case "mldsa-neon":
-		if !useASIMDRDM {
-			t.Errorf("kernel %q required but FEAT_RDM is unavailable on this host", name)
+		// The dispatch always lands on a NEON kernel; FEAT_RDM only selects
+		// between the two twins, so any disagreement with the CPU report means
+		// the dispatch variable was left pinned by another test.
+		if useASIMDRDM != cpuid.HasASIMDRDM {
+			t.Errorf("kernel %q required but the dispatch is pinned to %v while the CPU reports %v", name, useASIMDRDM, cpuid.HasASIMDRDM)
 		}
 	}
 }
