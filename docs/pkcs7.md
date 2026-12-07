@@ -46,8 +46,8 @@
 
 | 是否国密 | 数据是否是哈希值 | 方法 | 默认签名算法 |    
 | :--- | :--- | :--- | :--- |
-| 否 | 否 | ```NewSignedData``` | SHA1 |  
-| 否 | 是 | ```NewSignedDataWithDigest``` | SHA1 |  
+| 否 | 否 | ```NewSignedData``` | SHA-256 |  
+| 否 | 是 | ```NewSignedDataWithDigest``` | SHA-256 |  
 | 是 | 否 | ```NewSMSignedData``` | SM3 |  
 | 是 | 是 | ```NewSMSignedDataWithDigest``` | SM3 |  
 
@@ -59,6 +59,7 @@
 **注意**：
 1. 如果是直接对哈希值签名，一定是Detach签名。
 2. 国密签名如果要传入哈希值，在有Attribute的情况下，则哈希值只是标准的SM3哈希值；否则必须是符合SM2签名标准的哈希值（含SM2公钥信息）。
+3. ```NewSignedData```和```NewSignedDataWithDigest```默认使用SHA-256（历史版本默认SHA-1）。如需与仅支持SHA-1的对端互通，可调用```SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA1)```显式指定；验签已有的SHA-1签名不受影响。
 
 #### Detach签名
 就是外部签名，**被签名数据**不包含在SignedData中（也就是其ContentInfo.Content为空）。
@@ -94,6 +95,29 @@ if err := p7.VerifyWithChain(truststore); err != nil {
 2. 如果是Detach签名数据，则手动设置原始数据（参考```testSign```方法）；
 3. 如果签名数据中不包含证书项，则手动设置验签证书（参考```TestSkipCertificates```）；
 4. 如果Content是原始数据，调用```Verify```或```VerifyWithChain```方法；如果Content是哈希值，调用```VerifyAsDigest```或```VerifyAsDigestWithChain```方法。
+
+#### 验签的严格性检查
+为避免同一份签名被呈现为不同的内容类型或摘要算法，验签过程（含```VerifyAsDigest```系列）会执行以下检查：
+
+| 检查项 | 行为 | 依据 |
+| :--- | :--- | :--- |
+| 内容类型绑定 | 签名者带AuthenticatedAttributes时，若```content-type```属性存在，必须与```PKCS7.ContentType```（SignedData的eContentType）一致；若缺失，仅当内容类型为id-data（含SM2的id-data变体）时允许 | RFC5652 §5.3 |
+| 摘要算法标识 | ```digestAlgorithm```为ML-DSA、SLH-DSA等签名算法OID时报错，这些算法直接对消息签名、不能作为内容摘要算法 | RFC5652 §5.1 |
+| 属性唯一性 | ```messageDigest```、```signingTime```等属性重复出现，或单个属性的SET包含多个值时，报错而不是取第一个 | RFC5652 §5.3 |
+| RSA签名算法一致性 | ```sha1/256/384/512WithRSA```标识必须与```digestAlgorithm```一致，不一致时报错；```rsaEncryption```不受此限，它本身不指定哈希，由```digestAlgorithm```决定 | RFC5652 §5.1 |
+
+解析得到的封装内容类型可以通过```PKCS7.ContentType```读取：
+
+```golang
+p7, err := Parse(signed)
+if err != nil {
+	return err
+}
+// SignedData为id-data；数字信封数据为被加密内容的类型
+fmt.Println(p7.ContentType)
+```
+
+**注意**：如果签名数据中的```signingTime```属性早于签名证书的NotBefore或晚于NotAfter，即使调用```VerifyWithChainAtTime```指定了```currentTime```，验签仍会返回```InvalidSigningTimeError```。该检查用于识别“声称的签署时间与证书有效期矛盾”的异常数据；```VerifyWithChainAtTime```的参数只决定证书链的验证时间。
 
 #### 特殊方法
 ```DegenerateCertificate```，退化成签名数据中只包含证书，目前没有使用SM2 OID的方法，如果需要可以请求添加。可以参考```TestDegenerateCertificate```和```TestParseSM2CertificateChain```。
