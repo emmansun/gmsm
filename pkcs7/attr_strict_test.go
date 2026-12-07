@@ -1,6 +1,7 @@
 package pkcs7
 
 import (
+	"crypto"
 	"encoding/asn1"
 	"strings"
 	"testing"
@@ -72,5 +73,72 @@ func TestVerifyRejectsAmbiguousSignedAttributes(t *testing.T) {
 	err = p7.Verify()
 	if err == nil || !strings.Contains(err.Error(), "more than one value") {
 		t.Fatalf("expected a multi-valued attribute error, got %v", err)
+	}
+}
+
+func TestVerifyChecksContentTypeAttribute(t *testing.T) {
+	cert, key := newTestSignerCert(t)
+	sd, err := NewSignedData([]byte("content-type binding"))
+	if err != nil {
+		t.Fatalf("failed creating signed data: %v", err)
+	}
+	sd.SetDigestAlgorithm(OIDDigestAlgorithmSHA256)
+	if err := sd.AddSigner(cert, key, SignerInfoConfig{}); err != nil {
+		t.Fatalf("failed adding signer: %v", err)
+	}
+	der, err := sd.Finish()
+	if err != nil {
+		t.Fatalf("failed signing data: %v", err)
+	}
+
+	p7, err := Parse(der)
+	if err != nil {
+		t.Fatalf("failed parsing signed data: %v", err)
+	}
+	if !p7.ContentType.Equal(OIDData) {
+		t.Fatalf("expected the parsed content type to be id-data, got %v", p7.ContentType)
+	}
+	if err := p7.Verify(); err != nil {
+		t.Fatalf("control verification failed: %v", err)
+	}
+
+	// The same signature presented as a different encapsulated content type.
+	p7, err = Parse(der)
+	if err != nil {
+		t.Fatalf("failed parsing signed data: %v", err)
+	}
+	p7.ContentType = OIDEnvelopedData
+	err = p7.Verify()
+	if err == nil || !strings.Contains(err.Error(), "does not match the encapsulated content type") {
+		t.Fatalf("expected a content-type mismatch error, got %v", err)
+	}
+
+	// RFC 5652 allows id-data signatures without the attribute: drop it and
+	// sign the remaining attribute set again.
+	p7, err = Parse(der)
+	if err != nil {
+		t.Fatalf("failed parsing signed data: %v", err)
+	}
+	var kept []attribute
+	for _, attr := range p7.Signers[0].AuthenticatedAttributes {
+		if !attr.Type.Equal(OIDAttributeContentType) {
+			kept = append(kept, attr)
+		}
+	}
+	signature, err := signAttributes(kept, key, crypto.SHA256)
+	if err != nil {
+		t.Fatalf("failed signing attributes: %v", err)
+	}
+	p7.Signers[0].AuthenticatedAttributes = kept
+	p7.Signers[0].EncryptedDigest = signature
+	if err := p7.Verify(); err != nil {
+		t.Fatalf("an id-data signature may omit the content-type attribute: %v", err)
+	}
+
+	// For any other content type the attribute is mandatory.
+	p7.ContentType = OIDSignedData
+	err = p7.Verify()
+	if err == nil || !strings.Contains(err.Error(), "requires a content-type signed attribute") {
+		t.Fatalf("expected the missing content-type attribute to be rejected, got %v", err)
 	}
 }

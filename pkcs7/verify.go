@@ -105,7 +105,23 @@ func verifySignature(p7 *PKCS7, signer signerInfo, truststore *smx509.CertPool, 
 		return err
 	}
 	if len(signer.AuthenticatedAttributes) > 0 {
-		// TODO(fullsailor): First check the content type match
+		// RFC 5652 section 5.3: the content-type attribute binds the signature
+		// to the type of the encapsulated content. It may only be omitted for
+		// id-data, and when present it must name that type, otherwise a
+		// signature made for one content type can be presented as another.
+		var contentType asn1.ObjectIdentifier
+		attrErr := unmarshalAttribute(signer.AuthenticatedAttributes, OIDAttributeContentType, &contentType)
+		if attrErr != nil {
+			if !errors.Is(attrErr, errAttributeNotFound) {
+				return attrErr
+			}
+			if !isDataContentType(p7.ContentType) {
+				return fmt.Errorf("pkcs7: content type %v requires a content-type signed attribute", p7.ContentType)
+			}
+		} else if !contentType.Equal(p7.ContentType) {
+			return fmt.Errorf("pkcs7: content-type attribute %v does not match the encapsulated content type %v",
+				contentType, p7.ContentType)
+		}
 		var digest []byte
 		err := unmarshalAttribute(signer.AuthenticatedAttributes, OIDAttributeMessageDigest, &digest)
 		if err != nil {
@@ -224,6 +240,7 @@ func parseSignedData(data []byte) (*PKCS7, error) {
 		Certificates: certs,
 		CRLs:         sd.CRLs,
 		Signers:      sd.SignerInfos,
+		ContentType:  sd.ContentInfo.ContentType,
 		raw:          sd}, nil
 }
 
@@ -394,6 +411,16 @@ func getCertFromCertsByIssuerAndSerial(certs []*smx509.Certificate, ias issuerAn
 	return nil
 }
 
+// isDataContentType reports whether ct is id-data, the only content type for
+// which a signer may omit the content-type signed attribute. The SM2 variant
+// of id-data is accepted as well.
+func isDataContentType(ct asn1.ObjectIdentifier) bool {
+	return ct.Equal(OIDData) || ct.Equal(SM2OIDData)
+}
+
+// errAttributeNotFound reports that the requested attribute type is absent.
+var errAttributeNotFound = errors.New("pkcs7: attribute type not in attributes")
+
 func unmarshalAttribute(attrs []attribute, attributeType asn1.ObjectIdentifier, out any) error {
 	found := false
 	for _, attr := range attrs {
@@ -415,7 +442,7 @@ func unmarshalAttribute(attrs []attribute, attributeType asn1.ObjectIdentifier, 
 		}
 	}
 	if !found {
-		return errors.New("pkcs7: attribute type not in attributes")
+		return errAttributeNotFound
 	}
 	return nil
 }

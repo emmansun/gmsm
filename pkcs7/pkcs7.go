@@ -27,8 +27,12 @@ type PKCS7 struct {
 	Certificates []*smx509.Certificate
 	CRLs         []pkix.CertificateList
 	Signers      []signerInfo
-	raw          any
-	session      Session
+	// ContentType is the content type of the encapsulated content: the
+	// eContentType field of a SignedData payload, or the content type of the
+	// encrypted content of an EnvelopedData or EncryptedData payload.
+	ContentType asn1.ObjectIdentifier
+	raw         any
+	session     Session
 }
 
 type contentInfo struct {
@@ -337,8 +341,9 @@ func parseEnvelopedData(session Session, data []byte) (*PKCS7, error) {
 		return nil, err
 	}
 	return &PKCS7{
-		raw:     ed,
-		session: session,
+		ContentType: ed.EncryptedContentInfo.ContentType,
+		raw:         ed,
+		session:     session,
 	}, nil
 }
 
@@ -348,8 +353,9 @@ func parseEncryptedData(session Session, data []byte) (*PKCS7, error) {
 		return nil, err
 	}
 	return &PKCS7{
-		raw:     ed,
-		session: session,
+		ContentType: ed.EncryptedContentInfo.ContentType,
+		raw:         ed,
+		session:     session,
 	}, nil
 }
 

@@ -57,6 +57,7 @@ func parseSignedEnvelopedData(session Session, data []byte) (*PKCS7, error) {
 	}
 
 	return &PKCS7{
+		ContentType:  sed.EncryptedContentInfo.ContentType,
 		Certificates: certs,
 		CRLs:         sed.CRLs,
 		Signers:      sed.SignerInfos,
