@@ -6,7 +6,6 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	x509 "github.com/emmansun/gmsm/smx509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
@@ -16,6 +15,8 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	x509 "github.com/emmansun/gmsm/smx509"
 
 	"github.com/emmansun/gmsm/smx509"
 )
