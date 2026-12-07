@@ -749,6 +749,16 @@ func TestGetSignatureAlgorithm(t *testing.T) {
 			OIDDigestAlgorithmSHA512,
 			x509.SHA512WithRSA,
 		},
+		{
+			OIDEncryptionAlgorithmRSASHA1,
+			OIDDigestAlgorithmSHA1,
+			x509.SHA1WithRSA,
+		},
+		{
+			OIDEncryptionAlgorithmRSASHA256,
+			OIDDigestAlgorithmSHA256,
+			x509.SHA256WithRSA,
+		},
 	}
 	for _, test := range validtests {
 		s, err := getSignatureAlgorithm(pkix.AlgorithmIdentifier{Algorithm: test.digestEncryption}, pkix.AlgorithmIdentifier{Algorithm: test.digest})
@@ -765,6 +775,20 @@ func TestGetSignatureAlgorithm(t *testing.T) {
 		{
 			OIDEncryptionAlgorithmRSASHA256,
 			OIDDigestAlgorithmSM3,
+		},
+		{
+			// The fixed-hash identifier and the digest algorithm must name the
+			// same hash, otherwise the verifier would silently use the digest.
+			OIDEncryptionAlgorithmRSASHA1,
+			OIDDigestAlgorithmSHA256,
+		},
+		{
+			OIDEncryptionAlgorithmRSASHA256,
+			OIDDigestAlgorithmSHA1,
+		},
+		{
+			OIDEncryptionAlgorithmRSASHA512,
+			OIDDigestAlgorithmSHA256,
 		},
 		{
 			OIDDigestAlgorithmDSA,

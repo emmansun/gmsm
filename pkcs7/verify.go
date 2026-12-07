@@ -57,8 +57,11 @@ func (p7 *PKCS7) verifyWithChain(truststore *smx509.CertPool, isDigest bool) (er
 //
 // If truststore is not nil, it also verifies the chain of trust of
 // the end-entity signer cert to a root in the truststore at
-// currentTime. It does not use the signing time authenticated
-// attribute.
+// currentTime, instead of the signing time authenticated attribute.
+// The attribute is still compared with the certificate validity, as it
+// is for VerifyWithChain, so a signature claiming to have been made
+// outside of that window is rejected even when currentTime falls inside
+// it.
 func (p7 *PKCS7) VerifyWithChainAtTime(truststore *smx509.CertPool, currentTime *time.Time) (err error) {
 	return p7.verifyWithChainAtTime(truststore, currentTime, false)
 }
@@ -137,7 +140,10 @@ func verifySignature(p7 *PKCS7, signer signerInfo, truststore *smx509.CertPool, 
 		}
 		err = unmarshalAttribute(signer.AuthenticatedAttributes, OIDAttributeSigningTime, &signingTime)
 		if err == nil {
-			// signing time found, performing validity check
+			// The signing time is a signed claim, so it is checked against the
+			// certificate validity even when the caller supplied currentTime:
+			// a signature that claims to predate the certificate or to follow
+			// its expiry is rejected rather than silently re-anchored.
 			if signingTime.After(ee.NotAfter) || signingTime.Before(ee.NotBefore) {
 				return &InvalidSigningTimeError{
 					SigningTime: signingTime,
@@ -255,6 +261,19 @@ func (err *MessageDigestMismatchError) Error() string {
 	return fmt.Sprintf("pkcs7: Message digest mismatch\n\tExpected: %X\n\tActual  : %X", err.ExpectedDigest, err.ActualDigest)
 }
 
+// matchDigestAlgorithm rejects a signer info whose fixed-hash signature
+// identifier contradicts its digest algorithm. CMS requires both to name the
+// same hash: when only the digest algorithm decides how to verify, a message
+// that declares a strong signature identifier can still be checked with the
+// weaker hash it actually names.
+func matchDigestAlgorithm(digest pkix.AlgorithmIdentifier, want asn1.ObjectIdentifier) error {
+	if digest.Algorithm.Equal(want) {
+		return nil
+	}
+	return fmt.Errorf("pkcs7: digest algorithm %q contradicts the signature algorithm that requires %q",
+		digest.Algorithm.String(), want.String())
+}
+
 func getSignatureAlgorithm(digestEncryption, digest pkix.AlgorithmIdentifier) (smx509.SignatureAlgorithm, error) {
 	switch {
 	case digestEncryption.Algorithm.Equal(OIDDigestAlgorithmECDSASHA1):
@@ -265,11 +284,9 @@ func getSignatureAlgorithm(digestEncryption, digest pkix.AlgorithmIdentifier) (s
 		return smx509.ECDSAWithSHA384, nil
 	case digestEncryption.Algorithm.Equal(OIDDigestAlgorithmECDSASHA512):
 		return smx509.ECDSAWithSHA512, nil
-	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSA),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA1),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA256),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA384),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA512):
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSA):
+		// rsaEncryption names no hash, so the digest algorithm selects the RSA
+		// signature scheme used to check the signature.
 		switch {
 		case digest.Algorithm.Equal(OIDDigestAlgorithmSHA1):
 			return smx509.SHA1WithRSA, nil
@@ -283,6 +300,26 @@ func getSignatureAlgorithm(digestEncryption, digest pkix.AlgorithmIdentifier) (s
 			return -1, fmt.Errorf("pkcs7: unsupported digest %q for encryption algorithm %q",
 				digest.Algorithm.String(), digestEncryption.Algorithm.String())
 		}
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA1):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA1); err != nil {
+			return -1, err
+		}
+		return smx509.SHA1WithRSA, nil
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA256):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA256); err != nil {
+			return -1, err
+		}
+		return smx509.SHA256WithRSA, nil
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA384):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA384); err != nil {
+			return -1, err
+		}
+		return smx509.SHA384WithRSA, nil
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA512):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA512); err != nil {
+			return -1, err
+		}
+		return smx509.SHA512WithRSA, nil
 	case digestEncryption.Algorithm.Equal(OIDDigestAlgorithmDSA),
 		digestEncryption.Algorithm.Equal(OIDDigestAlgorithmDSASHA1):
 		switch {
@@ -358,11 +395,27 @@ func getCertFromCertsByIssuerAndSerial(certs []*smx509.Certificate, ias issuerAn
 }
 
 func unmarshalAttribute(attrs []attribute, attributeType asn1.ObjectIdentifier, out any) error {
+	found := false
 	for _, attr := range attrs {
-		if attr.Type.Equal(attributeType) {
-			_, err := asn1.Unmarshal(attr.Value.Bytes, out)
+		if !attr.Type.Equal(attributeType) {
+			continue
+		}
+		if found {
+			return fmt.Errorf("pkcs7: duplicate attribute %v", attributeType)
+		}
+		found = true
+		rest, err := asn1.Unmarshal(attr.Value.Bytes, out)
+		if err != nil {
 			return err
 		}
+		if len(rest) > 0 {
+			// These attributes hold exactly one value, so a SET with a second
+			// element leaves the choice of value to whoever reads it.
+			return fmt.Errorf("pkcs7: attribute %v has more than one value", attributeType)
+		}
 	}
-	return errors.New("pkcs7: attribute type not in attributes")
+	if !found {
+		return errors.New("pkcs7: attribute type not in attributes")
+	}
+	return nil
 }
