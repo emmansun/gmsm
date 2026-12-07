@@ -243,6 +243,11 @@ func (sd *SignedData) signWithAttributes(pkey crypto.PrivateKey, config SignerIn
 	messageDigest := sd.data
 	if !sd.isDigestProvided {
 		h := newHash(hasher, sd.digestOid)
+		if h == nil {
+			// The digest algorithm was set to an ML-DSA or SLH-DSA identifier,
+			// which signs its input directly and cannot produce a content digest.
+			return nil, nil, fmt.Errorf("pkcs7: %v is not a content digest algorithm", sd.digestOid)
+		}
 		h.Write(sd.data)
 		messageDigest = h.Sum(nil)
 	}

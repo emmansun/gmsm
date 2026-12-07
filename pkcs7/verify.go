@@ -115,6 +115,13 @@ func verifySignature(p7 *PKCS7, signer signerInfo, truststore *smx509.CertPool, 
 		computed := signedData
 		if !isDigest {
 			h := newHash(hasher, signer.DigestAlgorithm.Algorithm)
+			if h == nil {
+				// getHashForOID also accepts the ML-DSA and SLH-DSA signature
+				// identifiers, which newHash resolves to nil because they do not
+				// hash their input. Writing to that nil hash would panic, so an
+				// identifier that cannot act as a content digest is rejected here.
+				return fmt.Errorf("pkcs7: %v is not a content digest algorithm", signer.DigestAlgorithm.Algorithm)
+			}
 			h.Write(p7.Content)
 			computed = h.Sum(nil)
 		}
