@@ -32,8 +32,8 @@ type SignedData struct {
 }
 
 // NewSignedData takes data and initializes a PKCS7 SignedData struct that is
-// ready to be signed via AddSigner. The digest algorithm is set to SHA1 by default
-// and can be changed by calling SetDigestAlgorithm.
+// ready to be signed via AddSigner. The digest algorithm is set to SHA-256 by
+// default and can be changed by calling SetDigestAlgorithm.
 func NewSignedData(data []byte) (*SignedData, error) {
 	content, err := asn1.Marshal(data)
 	if err != nil {
@@ -47,11 +47,12 @@ func NewSignedData(data []byte) (*SignedData, error) {
 		ContentInfo: ci,
 		Version:     1,
 	}
-	return &SignedData{sd: sd, data: data, digestOid: OIDDigestAlgorithmSHA1, contentTypeOid: OIDSignedData}, nil
+	return &SignedData{sd: sd, data: data, digestOid: OIDDigestAlgorithmSHA256, contentTypeOid: OIDSignedData}, nil
 }
 
 // NewSignedDataWithDigest creates a new SignedData structure with the provided digest.
 // The digest is used to initialize the SignedData object, and the content is set to an empty ASN.1 RawValue.
+// The digest algorithm is set to SHA-256 by default and can be changed by calling SetDigestAlgorithm.
 // The function returns a pointer to the SignedData object and an error if any occurs.
 func NewSignedDataWithDigest(digest []byte) (*SignedData, error) {
 	ci := contentInfo{
@@ -63,7 +64,7 @@ func NewSignedDataWithDigest(digest []byte) (*SignedData, error) {
 		Version:     1,
 	}
 
-	return &SignedData{sd: sd, data: digest, digestOid: OIDDigestAlgorithmSHA1, contentTypeOid: OIDSignedData, isDigestProvided: true}, nil
+	return &SignedData{sd: sd, data: digest, digestOid: OIDDigestAlgorithmSHA256, contentTypeOid: OIDSignedData, isDigestProvided: true}, nil
 }
 
 // NewSMSignedData creates a new SignedData object using the provided data
