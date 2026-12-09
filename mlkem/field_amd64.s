@@ -1481,6 +1481,7 @@ decompress_dencode_loop:
 	JMP decompress_dencode_loop
 
 decompress_dencode_done:
+	VZEROUPPER
 	RET
 
 // ringCompressAndEncode5AVX2 computes ByteEncode_5(Compress_5(f)).
