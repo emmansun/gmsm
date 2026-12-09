@@ -257,6 +257,15 @@
       "contributions": [
         "bug"
       ]
+    },
+    {
+      "login": "NitaiB1",
+      "name": "Nitai Baboolal",
+      "avatar_url": "https://avatars.githubusercontent.com/u/91281480?v=4",
+      "profile": "https://nitai.pro",
+      "contributions": [
+        "code"
+      ]
     }
   ],
   "commitType": "docs",
