@@ -50,18 +50,29 @@ TEXT ·unreachable(SB), NOSPLIT, $0
 	RET
 	VZEROUPPER
 
-// Both branches join at a VZEROUPPER; the loop is handled.
+// Both branches join at a VZEROUPPER; the loop itself carries the dirty state.
 TEXT ·loopJoin(SB), NOSPLIT, $0
 loop:
-	ADD_Y(Y0, Y1)
+	VPADDD Y1, Y0, Y0
 	DECQ CX
 	JNZ  loop
 	CMPQ BX, $0
 	JEQ  tail
-	VMOVDQU Y1, (DI)
+	VMOVDQU Y0, (DI)
 
 tail:
 	CLEAR
+	RET
+
+// The dirty state only enters through the macro arguments.
+TEXT ·paramOnly(SB), NOSPLIT, $0
+	ADD_Y(Y0, Y1)
+	RET
+
+// A macro invoked on a label line is still expanded, so CLEAR is seen.
+TEXT ·labelMacro(SB), NOSPLIT, $0
+	VPXOR Y0, Y1, Y2
+clear:	CLEAR
 	RET
 
 // A tail JMP to another symbol is an exit too.

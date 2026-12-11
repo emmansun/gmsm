@@ -25,10 +25,11 @@ func TestMissingVZEROUPPER(t *testing.T) {
 		"missing":     "[32]",
 		"earlyExit":   "[44]",
 		"unreachable": "[50]",
-		"tailJump":    "[70]",
+		"paramOnly":   "[70]",
+		"tailJump":    "[81]",
 	}
-	if strings.Join(sortedKeys(report), ",") != "earlyExit,missing,tailJump,unreachable" {
-		t.Errorf("reported symbols = %v, want %v", sortedKeys(report), []string{"earlyExit", "missing", "tailJump", "unreachable"})
+	if strings.Join(sortedKeys(report), ",") != "earlyExit,missing,paramOnly,tailJump,unreachable" {
+		t.Errorf("reported symbols = %v, want %v", sortedKeys(report), []string{"earlyExit", "missing", "paramOnly", "tailJump", "unreachable"})
 	}
 	for name, lines := range want {
 		if got[name] != lines {
@@ -40,6 +41,31 @@ func TestMissingVZEROUPPER(t *testing.T) {
 func TestMissingVZEROUPPERNoFile(t *testing.T) {
 	if _, err := MissingVZEROUPPER("testdata/no_such_amd64.s"); err == nil {
 		t.Error("MissingVZEROUPPER accepted a missing file")
+	}
+}
+
+// TestParseMacroObjectLike guards the C preprocessor rule that the "(" must
+// follow the macro name directly. Without it, an object-like define whose body
+// starts with a parenthesis (keccak_amd64.s has #define A00 (0*32)) reads as a
+// parameter list and loses its body.
+func TestParseMacroObjectLike(t *testing.T) {
+	d := parseMacro([]string{"#define A00 (0*32)"})
+	if len(d.params) != 0 || d.sub != nil {
+		t.Errorf("params = %v, want none", d.params)
+	}
+	if got := strings.TrimSpace(d.body[0]); got != "(0*32)" {
+		t.Errorf("body[0] = %q, want %q", got, "(0*32)")
+	}
+
+	d = parseMacro([]string{"#define ADD_Y(a, b) \\", "\tVPADDD a, b, b"})
+	if strings.Join(d.params, ",") != "a,b" {
+		t.Errorf("params = %v, want [a b]", d.params)
+	}
+	if got := d.substitute("VPADDD a, b, b", []string{"Y0", "Y1"}); got != "VPADDD Y0, Y1, Y1" {
+		t.Errorf("substituted = %q, want %q", got, "VPADDD Y0, Y1, Y1")
+	}
+	if got := d.substitute("VPADDD a, b, b", []string{"Y0"}); got != "VPADDD a, b, b" {
+		t.Errorf("substituted with a short argument list = %q, want the text unchanged", got)
 	}
 }
 
@@ -70,7 +96,8 @@ func TestCheckVZEROUPPER(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(dir, "bad_amd64.s") + ":7: dirty can return with a dirty upper AVX state (no VZEROUPPER on this path)"
+	// Reported paths are relative to the root that CheckVZEROUPPER was given.
+	want := "bad_amd64.s:7: dirty can return with a dirty upper AVX state (no VZEROUPPER on this path)"
 	if len(problems) != 1 || problems[0] != want {
 		t.Errorf("problems = %q, want [%q]", problems, want)
 	}
