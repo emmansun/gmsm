@@ -1181,6 +1181,13 @@ func isMLKEMPublicKeyAlgorithm(algo PublicKeyAlgorithm) bool {
 	return algo >= PKMLKEM512 && algo <= PKMLKEM1024
 }
 
+// allowedMLKEMKeyUsage are the key usage bits accepted for ML-KEM certificates.
+// RFC 9935 requires keyEncipherment to be the only bit set, but some CAs
+// (e.g. CFCA) issue ML-KEM certificates with dataEncipherment and keyAgreement
+// set, so accept those key-establishment usages as well. Signing usages such
+// as digitalSignature or keyCertSign are still rejected.
+const allowedMLKEMKeyUsage = KeyUsageKeyEncipherment | KeyUsageDataEncipherment | KeyUsageKeyAgreement
+
 func validateMLKEMKeyUsage(algo PublicKeyAlgorithm, extensions []pkix.Extension) error {
 	if !isMLKEMPublicKeyAlgorithm(algo) {
 		return nil
@@ -1192,8 +1199,8 @@ func validateMLKEMKeyUsage(algo PublicKeyAlgorithm, extensions []pkix.Extension)
 			if err != nil {
 				return err
 			}
-			if usage != KeyUsageKeyEncipherment {
-				return errors.New("x509: ML-KEM certificates may only set keyEncipherment key usage")
+			if usage&^allowedMLKEMKeyUsage != 0 {
+				return errors.New("x509: ML-KEM certificates may only set keyEncipherment, dataEncipherment or keyAgreement key usage")
 			}
 			return nil
 		}

@@ -247,7 +247,13 @@ func TestMLKEMCertificateKeyUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, keyUsage := range []KeyUsage{0, KeyUsageKeyEncipherment} {
+	for _, keyUsage := range []KeyUsage{
+		0,
+		KeyUsageKeyEncipherment,
+		KeyUsageDataEncipherment,
+		KeyUsageKeyAgreement,
+		KeyUsageKeyEncipherment | KeyUsageDataEncipherment | KeyUsageKeyAgreement,
+	} {
 		template := &Certificate{
 			SerialNumber: big.NewInt(int64(keyUsage) + 2),
 			Subject:      pkix.Name{CommonName: "ML-KEM subject"},
@@ -259,20 +265,30 @@ func TestMLKEMCertificateKeyUsage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateCertificate with key usage %v: %v", keyUsage, err)
 		}
-		if _, err := ParseCertificate(certificateDER); err != nil {
+		parsed, err := ParseCertificate(certificateDER)
+		if err != nil {
 			t.Fatalf("ParseCertificate with key usage %v: %v", keyUsage, err)
+		}
+		if parsed.KeyUsage != keyUsage {
+			t.Fatalf("ParseCertificate returned key usage %v, want %v", parsed.KeyUsage, keyUsage)
 		}
 	}
 
-	invalidTemplate := &Certificate{
-		SerialNumber: big.NewInt(4),
-		Subject:      pkix.Name{CommonName: "Invalid ML-KEM subject"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     KeyUsageDigitalSignature,
-	}
-	if _, err := CreateCertificate(rand.Reader, invalidTemplate, issuer, decapsulationKey.EncapsulationKey(), issuerKey); err == nil {
-		t.Fatal("CreateCertificate accepted an invalid ML-KEM key usage")
+	for _, keyUsage := range []KeyUsage{
+		KeyUsageDigitalSignature,
+		KeyUsageKeyEncipherment | KeyUsageDigitalSignature,
+		KeyUsageCertSign,
+	} {
+		invalidTemplate := &Certificate{
+			SerialNumber: big.NewInt(4),
+			Subject:      pkix.Name{CommonName: "Invalid ML-KEM subject"},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(time.Hour),
+			KeyUsage:     keyUsage,
+		}
+		if _, err := CreateCertificate(rand.Reader, invalidTemplate, issuer, decapsulationKey.EncapsulationKey(), issuerKey); err == nil {
+			t.Fatalf("CreateCertificate accepted an invalid ML-KEM key usage %v", keyUsage)
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 diff --git "a/smx509/x509.go" "b/smx509/x509.go"
-index 3915a04..d2e2e14 100644
+index 3915a04..8f7de71 100644
 --- "a/smx509/x509.go"
 +++ "b/smx509/x509.go"
 @@ -35,7 +35,6 @@ import (
@@ -336,7 +336,7 @@ index 3915a04..d2e2e14 100644
  // KeyUsage represents the set of actions that are valid for a given key. It's
  // a bitmap of the KeyUsage* constants.
  type KeyUsage int
-@@ -975,11 +1169,44 @@ func signaturePublicKeyAlgoMismatchError(expectedPubKeyAlgo PublicKeyAlgorithm,
+@@ -975,11 +1169,51 @@ func signaturePublicKeyAlgoMismatchError(expectedPubKeyAlgo PublicKeyAlgorithm,
  	return fmt.Errorf("x509: signature algorithm specifies an %s public key, but have public key of type %T", expectedPubKeyAlgo.String(), pubKey)
  }
  
@@ -352,6 +352,13 @@ index 3915a04..d2e2e14 100644
 +	return algo >= PKMLKEM512 && algo <= PKMLKEM1024
 +}
 +
++// allowedMLKEMKeyUsage are the key usage bits accepted for ML-KEM certificates.
++// RFC 9935 requires keyEncipherment to be the only bit set, but some CAs
++// (e.g. CFCA) issue ML-KEM certificates with dataEncipherment and keyAgreement
++// set, so accept those key-establishment usages as well. Signing usages such
++// as digitalSignature or keyCertSign are still rejected.
++const allowedMLKEMKeyUsage = KeyUsageKeyEncipherment | KeyUsageDataEncipherment | KeyUsageKeyAgreement
++
 +func validateMLKEMKeyUsage(algo PublicKeyAlgorithm, extensions []pkix.Extension) error {
 +	if !isMLKEMPublicKeyAlgorithm(algo) {
 +		return nil
@@ -363,8 +370,8 @@ index 3915a04..d2e2e14 100644
 +			if err != nil {
 +				return err
 +			}
-+			if usage != KeyUsageKeyEncipherment {
-+				return errors.New("x509: ML-KEM certificates may only set keyEncipherment key usage")
++			if usage&^allowedMLKEMKeyUsage != 0 {
++				return errors.New("x509: ML-KEM certificates may only set keyEncipherment, dataEncipherment or keyAgreement key usage")
 +			}
 +			return nil
 +		}
@@ -381,7 +388,7 @@ index 3915a04..d2e2e14 100644
  
  	for _, details := range signatureAlgorithmDetails {
  		if details.algo == algo {
-@@ -991,7 +1218,7 @@ func checkSignature(algo SignatureAlgorithm, signed, signature []byte, publicKey
+@@ -991,7 +1225,7 @@ func checkSignature(algo SignatureAlgorithm, signed, signature []byte, publicKey
  
  	switch hashType {
  	case crypto.Hash(0):
@@ -390,7 +397,7 @@ index 3915a04..d2e2e14 100644
  			return ErrUnsupportedAlgorithm
  		}
  	case crypto.MD5:
-@@ -1025,7 +1252,11 @@ func checkSignature(algo SignatureAlgorithm, signed, signature []byte, publicKey
+@@ -1025,7 +1259,11 @@ func checkSignature(algo SignatureAlgorithm, signed, signature []byte, publicKey
  		if pubKeyAlgo != ECDSA {
  			return signaturePublicKeyAlgoMismatchError(pubKeyAlgo, pub)
  		}
@@ -403,7 +410,7 @@ index 3915a04..d2e2e14 100644
  			return errors.New("x509: ECDSA verification failure")
  		}
  		return
-@@ -1037,6 +1268,38 @@ func checkSignature(algo SignatureAlgorithm, signed, signature []byte, publicKey
+@@ -1037,6 +1275,38 @@ func checkSignature(algo SignatureAlgorithm, signed, signature []byte, publicKey
  			return errors.New("x509: Ed25519 verification failure")
  		}
  		return
@@ -442,7 +449,7 @@ index 3915a04..d2e2e14 100644
  	}
  	return ErrUnsupportedAlgorithm
  }
-@@ -1550,6 +1813,8 @@ func signingParamsForKey(key crypto.Signer, sigAlgo SignatureAlgorithm) (Signatu
+@@ -1550,6 +1820,8 @@ func signingParamsForKey(key crypto.Signer, sigAlgo SignatureAlgorithm) (Signatu
  			defaultAlgo = ECDSAWithSHA384
  		case elliptic.P521():
  			defaultAlgo = ECDSAWithSHA512
@@ -451,7 +458,7 @@ index 3915a04..d2e2e14 100644
  		default:
  			return 0, ai, errors.New("x509: unsupported elliptic curve")
  		}
-@@ -1558,8 +1823,63 @@ func signingParamsForKey(key crypto.Signer, sigAlgo SignatureAlgorithm) (Signatu
+@@ -1558,8 +1830,63 @@ func signingParamsForKey(key crypto.Signer, sigAlgo SignatureAlgorithm) (Signatu
  		pubType = Ed25519
  		defaultAlgo = PureEd25519
  
@@ -516,7 +523,7 @@ index 3915a04..d2e2e14 100644
  	}
  
  	if sigAlgo == 0 {
-@@ -1568,7 +1888,7 @@ func signingParamsForKey(key crypto.Signer, sigAlgo SignatureAlgorithm) (Signatu
+@@ -1568,7 +1895,7 @@ func signingParamsForKey(key crypto.Signer, sigAlgo SignatureAlgorithm) (Signatu
  
  	for _, details := range signatureAlgorithmDetails {
  		if details.algo == sigAlgo {
@@ -525,7 +532,7 @@ index 3915a04..d2e2e14 100644
  				return 0, ai, errors.New("x509: requested SignatureAlgorithm does not match private key type")
  			}
  			if details.hash == crypto.MD5 {
-@@ -1594,6 +1914,8 @@ func signTBS(tbs []byte, key crypto.Signer, sigAlg SignatureAlgorithm, rand io.R
+@@ -1594,6 +1921,8 @@ func signTBS(tbs []byte, key crypto.Signer, sigAlg SignatureAlgorithm, rand io.R
  			SaltLength: rsa.PSSSaltLengthEqualsHash,
  			Hash:       hashFunc,
  		}
@@ -534,7 +541,7 @@ index 3915a04..d2e2e14 100644
  	}
  
  	signature, err := crypto.SignMessage(key, rand, tbs, signerOpts)
-@@ -1778,6 +2100,9 @@ func CreateCertificate(rand io.Reader, template, parent *Certificate, pub, priv
+@@ -1778,6 +2107,9 @@ func CreateCertificate(rand io.Reader, template, parent *Certificate, pub, priv
  	if err != nil {
  		return nil, err
  	}
@@ -544,7 +551,7 @@ index 3915a04..d2e2e14 100644
  
  	encodedPublicKey := asn1.BitString{BitLength: len(publicKeyBytes) * 8, Bytes: publicKeyBytes}
  	c := tbsCertificate{
-@@ -2224,6 +2549,16 @@ func ParseCertificateRequest(asn1Data []byte) (*CertificateRequest, error) {
+@@ -2224,6 +2556,16 @@ func ParseCertificateRequest(asn1Data []byte) (*CertificateRequest, error) {
  	return parseCertificateRequest(&csr)
  }
  
