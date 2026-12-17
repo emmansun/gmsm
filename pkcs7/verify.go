@@ -57,8 +57,11 @@ func (p7 *PKCS7) verifyWithChain(truststore *smx509.CertPool, isDigest bool) (er
 //
 // If truststore is not nil, it also verifies the chain of trust of
 // the end-entity signer cert to a root in the truststore at
-// currentTime. It does not use the signing time authenticated
-// attribute.
+// currentTime, instead of the signing time authenticated attribute.
+// The attribute is still compared with the certificate validity, as it
+// is for VerifyWithChain, so a signature claiming to have been made
+// outside of that window is rejected even when currentTime falls inside
+// it.
 func (p7 *PKCS7) VerifyWithChainAtTime(truststore *smx509.CertPool, currentTime *time.Time) (err error) {
 	return p7.verifyWithChainAtTime(truststore, currentTime, false)
 }
@@ -102,7 +105,23 @@ func verifySignature(p7 *PKCS7, signer signerInfo, truststore *smx509.CertPool, 
 		return err
 	}
 	if len(signer.AuthenticatedAttributes) > 0 {
-		// TODO(fullsailor): First check the content type match
+		// RFC 5652 section 5.3: the content-type attribute binds the signature
+		// to the type of the encapsulated content. It may only be omitted for
+		// id-data, and when present it must name that type, otherwise a
+		// signature made for one content type can be presented as another.
+		var contentType asn1.ObjectIdentifier
+		attrErr := unmarshalAttribute(signer.AuthenticatedAttributes, OIDAttributeContentType, &contentType)
+		if attrErr != nil {
+			if !errors.Is(attrErr, errAttributeNotFound) {
+				return attrErr
+			}
+			if !isDataContentType(p7.ContentType) {
+				return fmt.Errorf("pkcs7: content type %v requires a content-type signed attribute", p7.ContentType)
+			}
+		} else if !contentType.Equal(p7.ContentType) {
+			return fmt.Errorf("pkcs7: content-type attribute %v does not match the encapsulated content type %v",
+				contentType, p7.ContentType)
+		}
 		var digest []byte
 		err := unmarshalAttribute(signer.AuthenticatedAttributes, OIDAttributeMessageDigest, &digest)
 		if err != nil {
@@ -115,6 +134,13 @@ func verifySignature(p7 *PKCS7, signer signerInfo, truststore *smx509.CertPool, 
 		computed := signedData
 		if !isDigest {
 			h := newHash(hasher, signer.DigestAlgorithm.Algorithm)
+			if h == nil {
+				// getHashForOID also accepts the ML-DSA and SLH-DSA signature
+				// identifiers, which newHash resolves to nil because they do not
+				// hash their input. Writing to that nil hash would panic, so an
+				// identifier that cannot act as a content digest is rejected here.
+				return fmt.Errorf("pkcs7: %v is not a content digest algorithm", signer.DigestAlgorithm.Algorithm)
+			}
 			h.Write(p7.Content)
 			computed = h.Sum(nil)
 		}
@@ -130,7 +156,10 @@ func verifySignature(p7 *PKCS7, signer signerInfo, truststore *smx509.CertPool, 
 		}
 		err = unmarshalAttribute(signer.AuthenticatedAttributes, OIDAttributeSigningTime, &signingTime)
 		if err == nil {
-			// signing time found, performing validity check
+			// The signing time is a signed claim, so it is checked against the
+			// certificate validity even when the caller supplied currentTime:
+			// a signature that claims to predate the certificate or to follow
+			// its expiry is rejected rather than silently re-anchored.
 			if signingTime.After(ee.NotAfter) || signingTime.Before(ee.NotBefore) {
 				return &InvalidSigningTimeError{
 					SigningTime: signingTime,
@@ -211,6 +240,7 @@ func parseSignedData(data []byte) (*PKCS7, error) {
 		Certificates: certs,
 		CRLs:         sd.CRLs,
 		Signers:      sd.SignerInfos,
+		ContentType:  sd.ContentInfo.ContentType,
 		raw:          sd}, nil
 }
 
@@ -248,6 +278,19 @@ func (err *MessageDigestMismatchError) Error() string {
 	return fmt.Sprintf("pkcs7: Message digest mismatch\n\tExpected: %X\n\tActual  : %X", err.ExpectedDigest, err.ActualDigest)
 }
 
+// matchDigestAlgorithm rejects a signer info whose fixed-hash signature
+// identifier contradicts its digest algorithm. CMS requires both to name the
+// same hash: when only the digest algorithm decides how to verify, a message
+// that declares a strong signature identifier can still be checked with the
+// weaker hash it actually names.
+func matchDigestAlgorithm(digest pkix.AlgorithmIdentifier, want asn1.ObjectIdentifier) error {
+	if digest.Algorithm.Equal(want) {
+		return nil
+	}
+	return fmt.Errorf("pkcs7: digest algorithm %q contradicts the signature algorithm that requires %q",
+		digest.Algorithm.String(), want.String())
+}
+
 func getSignatureAlgorithm(digestEncryption, digest pkix.AlgorithmIdentifier) (smx509.SignatureAlgorithm, error) {
 	switch {
 	case digestEncryption.Algorithm.Equal(OIDDigestAlgorithmECDSASHA1):
@@ -258,11 +301,9 @@ func getSignatureAlgorithm(digestEncryption, digest pkix.AlgorithmIdentifier) (s
 		return smx509.ECDSAWithSHA384, nil
 	case digestEncryption.Algorithm.Equal(OIDDigestAlgorithmECDSASHA512):
 		return smx509.ECDSAWithSHA512, nil
-	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSA),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA1),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA256),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA384),
-		digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA512):
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSA):
+		// rsaEncryption names no hash, so the digest algorithm selects the RSA
+		// signature scheme used to check the signature.
 		switch {
 		case digest.Algorithm.Equal(OIDDigestAlgorithmSHA1):
 			return smx509.SHA1WithRSA, nil
@@ -276,6 +317,26 @@ func getSignatureAlgorithm(digestEncryption, digest pkix.AlgorithmIdentifier) (s
 			return -1, fmt.Errorf("pkcs7: unsupported digest %q for encryption algorithm %q",
 				digest.Algorithm.String(), digestEncryption.Algorithm.String())
 		}
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA1):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA1); err != nil {
+			return -1, err
+		}
+		return smx509.SHA1WithRSA, nil
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA256):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA256); err != nil {
+			return -1, err
+		}
+		return smx509.SHA256WithRSA, nil
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA384):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA384); err != nil {
+			return -1, err
+		}
+		return smx509.SHA384WithRSA, nil
+	case digestEncryption.Algorithm.Equal(OIDEncryptionAlgorithmRSASHA512):
+		if err := matchDigestAlgorithm(digest, OIDDigestAlgorithmSHA512); err != nil {
+			return -1, err
+		}
+		return smx509.SHA512WithRSA, nil
 	case digestEncryption.Algorithm.Equal(OIDDigestAlgorithmDSA),
 		digestEncryption.Algorithm.Equal(OIDDigestAlgorithmDSASHA1):
 		switch {
@@ -350,12 +411,38 @@ func getCertFromCertsByIssuerAndSerial(certs []*smx509.Certificate, ias issuerAn
 	return nil
 }
 
+// isDataContentType reports whether ct is id-data, the only content type for
+// which a signer may omit the content-type signed attribute. The SM2 variant
+// of id-data is accepted as well.
+func isDataContentType(ct asn1.ObjectIdentifier) bool {
+	return ct.Equal(OIDData) || ct.Equal(SM2OIDData)
+}
+
+// errAttributeNotFound reports that the requested attribute type is absent.
+var errAttributeNotFound = errors.New("pkcs7: attribute type not in attributes")
+
 func unmarshalAttribute(attrs []attribute, attributeType asn1.ObjectIdentifier, out any) error {
+	found := false
 	for _, attr := range attrs {
-		if attr.Type.Equal(attributeType) {
-			_, err := asn1.Unmarshal(attr.Value.Bytes, out)
+		if !attr.Type.Equal(attributeType) {
+			continue
+		}
+		if found {
+			return fmt.Errorf("pkcs7: duplicate attribute %v", attributeType)
+		}
+		found = true
+		rest, err := asn1.Unmarshal(attr.Value.Bytes, out)
+		if err != nil {
 			return err
 		}
+		if len(rest) > 0 {
+			// These attributes hold exactly one value, so a SET with a second
+			// element leaves the choice of value to whoever reads it.
+			return fmt.Errorf("pkcs7: attribute %v has more than one value", attributeType)
+		}
 	}
-	return errors.New("pkcs7: attribute type not in attributes")
+	if !found {
+		return errAttributeNotFound
+	}
+	return nil
 }
