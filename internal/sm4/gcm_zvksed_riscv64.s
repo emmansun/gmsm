@@ -688,6 +688,7 @@ gcmSm4niEncSingle:
 
 gcmSm4niEncPartial:
 	BEQZ ptxLen, encDone
+	MOV ptxLen, X23	// remember the partial length for exact store
 	ADD $(8 + 1*16), RSP, X22
 	MOV $8, X20
 	BLT ptxLen, X20, partial4CopyIn
@@ -734,7 +735,38 @@ partialDataReady:
 	ADD $16, X20, X20
 	VLE32V (X20), V4
 	VXORVV V4, V26, V4
-	VSE32V V4, (ctx)  // // I assume there is always space, due to TAG in the end of the CT
+	ADD $(8 + 1*16), RSP, X22
+	VSE32V V4, (X22)
+
+	// Store only the partial ciphertext bytes, to avoid writing past
+	// the end of the output buffer when the tag is short.
+	MOV $8, X20
+	BLT X23, X20, encPartial4CopyOut
+	MOV (X22), X20
+	MOV X20, (ctx)
+	ADD $8, X22, X22
+	ADD $8, ctx, ctx
+	SUB $8, X23, X23
+
+encPartial4CopyOut:
+	MOV $4, X20
+	BLT X23, X20, encPartialCopyOut
+	MOVWU (X22), X20
+	MOVW X20, (ctx)
+	ADD $4, X22, X22
+	ADD $4, ctx, ctx
+	SUB $4, X23, X23
+
+encPartialCopyOut:
+	BEQZ X23, encDone
+
+encPartialCopyOutLoop:
+	MOVBU (X22), X20
+	MOVB X20, (ctx)
+	ADD $1, X22, X22
+	ADD $1, ctx, ctx
+	SUB $1, X23, X23
+	BNEZ X23, encPartialCopyOutLoop
 
 encDone:
 	RET
@@ -844,6 +876,39 @@ gcmSm4niDecSingle:
 gcmSm4niDecPartial:
 	BEQZ ptxLen, decDone
 
+	// Copy only ptxLen bytes of ciphertext to the stack slot, to avoid
+	// reading past the end of the input buffer when the tag is short.
+	ADD $(8 + 1*16), RSP, X22
+	MOV ptxLen, X23
+	MOV $8, X20
+	BLT X23, X20, decPartial4CopyIn
+	MOV (ctx), X20
+	MOV X20, (X22)
+	ADD $8, X22, X22
+	ADD $8, ctx, ctx
+	SUB $8, X23, X23
+
+decPartial4CopyIn:
+	MOV $4, X20
+	BLT X23, X20, decPartialCopyIn
+	MOVWU (ctx), X20
+	MOVW X20, (X22)
+	ADD $4, X22, X22
+	ADD $4, ctx, ctx
+	SUB $4, X23, X23
+
+decPartialCopyIn:
+	BEQZ X23, decPartialDataReady
+
+decPartialCopyInLoop:
+	MOVBU (ctx), X20
+	MOVB X20, (X22)
+	ADD $1, X22, X22
+	ADD $1, ctx, ctx
+	SUB $1, X23, X23
+	BNEZ X23, decPartialCopyInLoop
+
+decPartialDataReady:
 	// Load the 1 counters
 	ADD $(8 + 0*16), RSP, X20
 	VLE32V (X20), V4
@@ -857,9 +922,9 @@ gcmSm4niDecPartial:
 	VSM4R_VS(4, 22) // VSM4RVS	V22, V4
 	VRGATHERVV	V24, V4, V26
 	VREV8V	V26, V26
-	VLE32V (ctx), V4     // I assume there is TAG attached to the ctx, and there is no read overflow
-	VXORVV V4, V26, V4
 	ADD $(8 + 1*16), RSP, X22
+	VLE32V (X22), V4
+	VXORVV V4, V26, V4
 	VSE32V V4, (X22)
 
 	MOV $8, X20

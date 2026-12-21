@@ -850,6 +850,7 @@ gcmSm4EncTail:
 
 	LEAQ andMask<>(SB), aluCTR
 	MOVOU -16(aluCTR)(aluTMP*1), T1
+	MOVQ ptxLen, aluTMP
 	PXOR B0, B0
 ptxLoadLoop:
 		PSLLDQ $1, B0
@@ -860,7 +861,13 @@ ptxLoadLoop:
 
 	PXOR T0, B0
 	PAND T1, B0
-	MOVOU B0, (ctx)	// I assume there is always space, due to TAG in the end of the CT
+	MOVOU B0, T1
+ctxStoreLoop:
+		PEXTRB $0, T1, (ctx)
+		PSRLDQ $1, T1
+		LEAQ 1(ctx), ctx
+		DECQ aluTMP
+	JNE ctxStoreLoop
 	gcmEncDataStep(B0)
 
 gcmSm4EncDone:
@@ -1179,6 +1186,7 @@ avx2GcmSm4EncTail:
 
 	LEAQ andMask<>(SB), aluCTR
 	VMOVDQU -16(aluCTR)(aluTMP*1), T1
+	MOVQ ptxLen, aluTMP
 	VPXOR B0, B0, B0
 
 avx2PtxLoadLoop:
@@ -1190,7 +1198,13 @@ avx2PtxLoadLoop:
 
 	VPXOR T0, B0, B0
 	VPAND T1, B0, B0
-	VMOVDQU B0, (ctx)	// I assume there is always space, due to TAG in the end of the CT
+	VMOVDQU B0, T0
+avx2CtxStoreLoop:
+		VPEXTRB $0, T0, (ctx)
+		VPSRLDQ $1, T0, T0
+		LEAQ 1(ctx), ctx
+		DECQ aluTMP
+	JNE avx2CtxStoreLoop
 	avxGcmEncDataStep(B0)
 
 avx2GcmSm4EncDone:
@@ -1498,7 +1512,16 @@ gcmSm4DecTail:
 	LEAQ andMask<>(SB), aluCTR
 	MOVOU -16(aluCTR)(aluTMP*1), T1
 
-	MOVOU (ctx), B0	// I assume there is TAG attached to the ctx, and there is no read overflow
+	LEAQ -1(ctx)(ptxLen*1), ctx
+	MOVQ ptxLen, aluTMP
+	PXOR B0, B0
+ctxLoadLoop:
+		PSLLDQ $1, B0
+		PINSRB $0, (ctx), B0
+		LEAQ -1(ctx), ctx
+		DECQ aluTMP
+	JNE ctxLoadLoop
+
 	PAND T1, B0
 
 	MOVOU B0, T1
@@ -1727,7 +1750,15 @@ avx2GcmSm4DecTail:
 	LEAQ andMask<>(SB), aluCTR
 	VMOVDQU -16(aluCTR)(aluTMP*1), T1 // Fetch and-mask according ptxLen
 
-	VMOVDQU (ctx), B0	// I assume there is TAG attached to the ctx, and there is no read overflow
+	LEAQ -1(ctx)(ptxLen*1), ctx
+	MOVQ ptxLen, aluTMP
+	VPXOR B0, B0, B0
+avx2CtxLoadLoop:
+		VPSLLDQ $1, B0, B0
+		VPINSRB $0, (ctx), B0, B0
+		LEAQ -1(ctx), ctx
+		DECQ aluTMP
+	JNE avx2CtxLoadLoop
 	VPAND T1, B0, B0  // Just keep ptxLen bytes, others will be zero
 
 	VMOVDQU B0, T1
