@@ -1,9 +1,11 @@
 package sm9
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/pem"
+	"sync"
 	"testing"
 
 	"golang.org/x/crypto/cryptobyte"
@@ -19,7 +21,7 @@ func TestSignMasterPrivateKeyMarshalASN1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	
+
 	masterKey2, err := UnmarshalSignMasterPrivateKeyASN1(der)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +54,21 @@ func TestSignMasterPublicKeyMarshalASN1(t *testing.T) {
 	}
 }
 
+func assertCompressedPointASN1(t *testing.T, der []byte, wantLen int) {
+	t.Helper()
+	input := cryptobyte.String(der)
+	var point []byte
+	if !input.ReadASN1BitStringAsBytes(&point) || !input.Empty() {
+		t.Fatal("invalid ASN.1 BIT STRING")
+	}
+	if len(point) != wantLen {
+		t.Fatalf("compressed point length = %d, want %d", len(point), wantLen)
+	}
+	if point[0] != 0x02 && point[0] != 0x03 {
+		t.Fatalf("compressed point prefix = 0x%02x, want 0x02 or 0x03", point[0])
+	}
+}
+
 func TestSignMasterPublicKeyMarshalCompressedASN1(t *testing.T) {
 	masterKey, err := GenerateSignMasterKey(rand.Reader)
 	if err != nil {
@@ -61,6 +78,7 @@ func TestSignMasterPublicKeyMarshalCompressedASN1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertCompressedPointASN1(t, der, 65)
 	pub2, err := UnmarshalSignMasterPublicKeyASN1(der)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +127,7 @@ func TestSignUserPrivateKeyMarshalCompressedASN1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertCompressedPointASN1(t, der, 33)
 	userKey2, err := UnmarshalSignPrivateKeyASN1(der)
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +187,7 @@ func TestEncryptMasterPublicKeyMarshalCompressedASN1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertCompressedPointASN1(t, der, 33)
 	pub2, err := UnmarshalEncryptMasterPublicKeyASN1(der)
 	if err != nil {
 		t.Fatal(err)
@@ -216,12 +236,63 @@ func TestEncryptUserPrivateKeyMarshalCompressedASN1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertCompressedPointASN1(t, der, 65)
 	userKey2, err := UnmarshalEncryptPrivateKeyASN1(der)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !userKey.Equal(userKey2) {
 		t.Errorf("not same")
+	}
+}
+
+func TestMarshalCompressedASN1Concurrent(t *testing.T) {
+	signMaster, err := GenerateSignMasterKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signUser, err := signMaster.GenerateUserKey([]byte("emmansun"), 0x01)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encMaster, err := GenerateEncryptMasterKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encUser, err := encMaster.GenerateUserKey([]byte("emmansun"), 0x01)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marshalers := []func() ([]byte, error){
+		signMaster.PublicKey().MarshalCompressedASN1,
+		signUser.MarshalCompressedASN1,
+		encMaster.PublicKey().MarshalCompressedASN1,
+		encUser.MarshalCompressedASN1,
+	}
+	for _, marshal := range marshalers {
+		want, err := marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 8 {
+					got, err := marshal()
+					if err != nil {
+						t.Errorf("marshal failed: %v", err)
+						return
+					}
+					if !bytes.Equal(got, want) {
+						t.Errorf("output changed concurrently")
+						return
+					}
+				}
+			}()
+		}
+		wg.Wait()
 	}
 }
 

@@ -344,6 +344,9 @@ func DecryptASN1(priv *EncryptPrivateKey, uid, ciphertext []byte) ([]byte, error
 		!inner.Empty() {
 		return nil, errors.New("sm9: invalid ciphertext asn.1 data")
 	}
+	if encType < 0 || encType > 0xff {
+		return nil, ErrDecryption
+	}
 	// We just make assumption block cipher is SM4 and padding scheme is pkcs7
 	opts := shangMiEncrypterOpts(encryptType(encType))
 	if opts == nil {

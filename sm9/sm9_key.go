@@ -83,6 +83,9 @@ func (master *SignMasterPrivateKey) Bytes() []byte {
 // MarshalASN1 marshal sign master private key to asn.1 format data according
 // SM9 cryptographic algorithm application specification
 func (master *SignMasterPrivateKey) MarshalASN1() ([]byte, error) {
+	if len(master.privateKey) == 0 {
+		return nil, errors.New("sm9: invalid private key")
+	}
 	d := new(big.Int).SetBytes(master.privateKey)
 	var b cryptobyte.Builder
 	b.AddASN1BigInt(d)
@@ -161,6 +164,9 @@ func (pub *SignMasterPublicKey) Bytes() []byte {
 // MarshalASN1 marshal signature master public key to asn.1 format data according
 // SM9 cryptographic algorithm application specification
 func (pub *SignMasterPublicKey) MarshalASN1() ([]byte, error) {
+	if pub.internal == nil || pub.internal.MasterPublicKey == nil {
+		return nil, errors.New("sm9: invalid public key")
+	}
 	var b cryptobyte.Builder
 	b.AddASN1BitString(pub.publicKey)
 	return b.Bytes()
@@ -169,8 +175,11 @@ func (pub *SignMasterPublicKey) MarshalASN1() ([]byte, error) {
 // MarshalCompressedASN1 marshal signature master public key to asn.1 format data according
 // SM9 cryptographic algorithm application specification, the curve point is in compressed form.
 func (pub *SignMasterPublicKey) MarshalCompressedASN1() ([]byte, error) {
+	if pub.internal == nil || pub.internal.MasterPublicKey == nil {
+		return nil, errors.New("sm9: invalid public key")
+	}
 	var b cryptobyte.Builder
-	b.AddASN1BitString(pub.publicKey)
+	b.AddASN1BitString(pub.internal.MasterPublicKey.MarshalCompressed())
 	return b.Bytes()
 }
 
@@ -245,6 +254,9 @@ func (priv *SignPrivateKey) SetMasterPublic(master *SignMasterPublicKey) {
 // MarshalASN1 marshal signature private key to asn.1 format data according
 // SM9 cryptographic algorithm application specification
 func (priv *SignPrivateKey) MarshalASN1() ([]byte, error) {
+	if priv.internal == nil || priv.internal.PrivateKey == nil {
+		return nil, errors.New("sm9: invalid private key")
+	}
 	var b cryptobyte.Builder
 	b.AddASN1BitString(priv.privateKey)
 	return b.Bytes()
@@ -253,8 +265,11 @@ func (priv *SignPrivateKey) MarshalASN1() ([]byte, error) {
 // MarshalCompressedASN1 marshal signature private key to asn.1 format data according
 // SM9 cryptographic algorithm application specification, the curve point is in compressed form.
 func (priv *SignPrivateKey) MarshalCompressedASN1() ([]byte, error) {
+	if priv.internal == nil || priv.internal.PrivateKey == nil {
+		return nil, errors.New("sm9: invalid private key")
+	}
 	var b cryptobyte.Builder
-	b.AddASN1BitString(priv.privateKey)
+	b.AddASN1BitString(priv.internal.PrivateKey.MarshalCompressed())
 	return b.Bytes()
 }
 
@@ -354,6 +369,9 @@ func (master *EncryptMasterPrivateKey) Public() crypto.PublicKey {
 // MarshalASN1 marshal encryption master private key to asn.1 format data according
 // SM9 cryptographic algorithm application specification
 func (master *EncryptMasterPrivateKey) MarshalASN1() ([]byte, error) {
+	if len(master.privateKey) == 0 {
+		return nil, errors.New("sm9: invalid private key")
+	}
 	d := new(big.Int).SetBytes(master.privateKey)
 	var b cryptobyte.Builder
 	b.AddASN1BigInt(d)
@@ -412,6 +430,9 @@ func (pub *EncryptMasterPublicKey) Bytes() []byte {
 // MarshalASN1 marshal encryption master public key to asn.1 format data according
 // SM9 cryptographic algorithm application specification
 func (pub *EncryptMasterPublicKey) MarshalASN1() ([]byte, error) {
+	if pub.internal == nil || pub.internal.MasterPublicKey == nil {
+		return nil, errors.New("sm9: invalid public key")
+	}
 	var b cryptobyte.Builder
 	b.AddASN1BitString(pub.publicKey)
 	return b.Bytes()
@@ -420,8 +441,11 @@ func (pub *EncryptMasterPublicKey) MarshalASN1() ([]byte, error) {
 // MarshalCompressedASN1 marshal encryption master public key to asn.1 format data according
 // SM9 cryptographic algorithm application specification, the curve point is in compressed form.
 func (pub *EncryptMasterPublicKey) MarshalCompressedASN1() ([]byte, error) {
+	if pub.internal == nil || pub.internal.MasterPublicKey == nil {
+		return nil, errors.New("sm9: invalid public key")
+	}
 	var b cryptobyte.Builder
-	b.AddASN1BitString(pub.publicKey)
+	b.AddASN1BitString(pub.internal.MasterPublicKey.MarshalCompressed())
 	return b.Bytes()
 }
 
@@ -480,6 +504,9 @@ func (priv *EncryptPrivateKey) SetMasterPublic(master *EncryptMasterPublicKey) {
 // MarshalASN1 marshal encryption private key to asn.1 format data according
 // SM9 cryptographic algorithm application specification
 func (priv *EncryptPrivateKey) MarshalASN1() ([]byte, error) {
+	if priv.internal == nil || priv.internal.PrivateKey == nil {
+		return nil, errors.New("sm9: invalid private key")
+	}
 	var b cryptobyte.Builder
 	b.AddASN1BitString(priv.privateKey)
 	return b.Bytes()
@@ -488,8 +515,11 @@ func (priv *EncryptPrivateKey) MarshalASN1() ([]byte, error) {
 // MarshalCompressedASN1 marshal encryption private key to asn.1 format data according
 // SM9 cryptographic algorithm application specification, the curve point is in compressed form.
 func (priv *EncryptPrivateKey) MarshalCompressedASN1() ([]byte, error) {
+	if priv.internal == nil || priv.internal.PrivateKey == nil {
+		return nil, errors.New("sm9: invalid private key")
+	}
 	var b cryptobyte.Builder
-	b.AddASN1BitString(priv.privateKey)
+	b.AddASN1BitString(priv.internal.PrivateKey.MarshalCompressed())
 	return b.Bytes()
 }
 
