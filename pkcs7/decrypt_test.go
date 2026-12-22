@@ -145,3 +145,37 @@ func TestDecryptUsingPSKWithMalformedParameters(t *testing.T) {
 		t.Errorf("should be error")
 	}
 }
+
+func TestGetCiphertextRejectsMalformedConstructedContent(t *testing.T) {
+	part1, err := asn1.Marshal([]byte("hello "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	part2, err := asn1.Marshal([]byte("world"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name string
+		eci  encryptedContentInfo
+	}{
+		{"malformed tail", encryptedContentInfo{EncryptedContent: asn1.RawValue{IsCompound: true, Bytes: append(append([]byte{}, part1...), 0x04, 0x05, 0x00)}}},
+		{"malformed only", encryptedContentInfo{EncryptedContent: asn1.RawValue{IsCompound: true, Bytes: []byte{0x04, 0x05, 0x00}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.eci.getCiphertext(); err == nil {
+				t.Errorf("getCiphertext accepted malformed constructed content")
+			}
+		})
+	}
+
+	compound := encryptedContentInfo{EncryptedContent: asn1.RawValue{IsCompound: true, Bytes: append(append([]byte{}, part1...), part2...)}}
+	got, err := compound.getCiphertext()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !bytes.Equal(got, []byte("hello world")) {
+		t.Errorf("got %q, want %q", got, "hello world")
+	}
+}
