@@ -145,10 +145,13 @@ func NewISO9797M2Padding(blockSize uint) Padding {
 	return iso9797M2Padding(blockSize)
 }
 
-// NewISO9797M3Padding creates a new ISO/IEC 9797-1 Padding Method 3 (also known as ISO 10126) padding scheme
-// with the specified block size. The block size must be between 1 and 255 inclusive.
+// NewISO9797M3Padding creates a new ISO/IEC 9797-1 Padding Method 3 padding scheme.
+// Method 3 is defined for an n-bit block cipher. This implementation supports the
+// 128-bit block case (SM4/AES): the prepended length block is 16 bytes — 8 zero
+// bytes followed by the 64-bit big-endian bit length of the unpadded data. Any
+// other block size will panic with an "invalid block size" error.
 func NewISO9797M3Padding(blockSize uint) Padding {
-	if blockSize == 0 || blockSize > 255 {
+	if blockSize != 16 {
 		panic("padding: invalid block size")
 	}
 	return iso9797M3Padding(blockSize)
