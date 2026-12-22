@@ -359,11 +359,8 @@ func (e *G2) isInSubgroup() bool {
 	if e.p == nil || e.p.IsInfinity() {
 		return true
 	}
-	check := new(G2)
-	if _, err := check.ScalarMult(e, OrderBytes); err != nil {
-		return false
-	}
-	return check.IsInfinity()
+	check, err := new(G2).ScalarMult(e, OrderBytes)
+	return err == nil && check.IsInfinity()
 }
 
 // Equal compare e and other

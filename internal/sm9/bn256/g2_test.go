@@ -105,6 +105,16 @@ func TestG2UnmarshalRejectsNonSubgroupPoint(t *testing.T) {
 	}
 }
 
+func TestG2IsInSubgroupTrivial(t *testing.T) {
+	if !new(G2).isInSubgroup() {
+		t.Fatal("nil G2 should be treated as infinity")
+	}
+	inf := &G2{p: NewTwistPoint()}
+	if !inf.isInSubgroup() {
+		t.Fatal("infinity should be in subgroup")
+	}
+}
+
 func Test_G2MarshalCompressed(t *testing.T) {
 	e, e2 := &G2{}, &G2{}
 	ret := e.MarshalCompressed()
