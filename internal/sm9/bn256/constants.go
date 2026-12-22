@@ -38,7 +38,9 @@ var OrderBytes = []byte{
 	0xe5, 0x6e, 0xe1, 0x9c, 0xd6, 0x9e, 0xcf, 0x25,
 }
 
-// Order is the number of elements in both G₁ and G₂: 36u⁴+36u³+18u²+6u+1.
+// Order is the order of the prime-order subgroups G₁ and G₂: 36u⁴+36u³+18u²+6u+1.
+// Note that the full twist curve order is Order * (2p - Order), so G₂ point
+// decoding must also verify prime-order subgroup membership.
 var Order = new(big.Int).SetBytes(OrderBytes)
 
 // orderModulus is Order as a bigmod modulus, used by NormalizeScalar to
