@@ -843,24 +843,78 @@ gcmSm4EncTail:
 	MOVOU (16*0)(BP), B0
 	MOVOU B0, T0
 
-	LEAQ -1(ptx)(ptxLen*1), ptx
-
 	MOVQ ptxLen, aluTMP
 	SHLQ $4, aluTMP
 
 	LEAQ andMask<>(SB), aluCTR
 	MOVOU -16(aluCTR)(aluTMP*1), T1
-	PXOR B0, B0
-ptxLoadLoop:
-		PSLLDQ $1, B0
-		PINSRB $0, (ptx), B0
-		LEAQ -1(ptx), ptx
-		DECQ ptxLen
-	JNE ptxLoadLoop
 
+	// Load exactly ptxLen bytes from the end of the source tail into the
+	// low bytes of B0, zero-padding the rest.
+	ADDQ ptxLen, ptx
+	PXOR B0, B0
+	TESTQ $8, ptxLen
+	JZ gcmEncTailLoad4
+	SUBQ $8, ptx
+	PSLLDQ $8, B0
+	PINSRQ $0, (ptx), B0
+gcmEncTailLoad4:
+	TESTQ $4, ptxLen
+	JZ gcmEncTailLoad2
+	SUBQ $4, ptx
+	PSLLDQ $4, B0
+	PINSRD $0, (ptx), B0
+gcmEncTailLoad2:
+	TESTQ $2, ptxLen
+	JZ gcmEncTailLoad1
+	SUBQ $2, ptx
+	PSLLDQ $2, B0
+	PINSRW $0, (ptx), B0
+gcmEncTailLoad1:
+	TESTQ $1, ptxLen
+	JZ gcmEncTailLoaded
+	SUBQ $1, ptx
+	PSLLDQ $1, B0
+	PINSRB $0, (ptx), B0
+gcmEncTailLoaded:
 	PXOR T0, B0
 	PAND T1, B0
-	MOVOU B0, (ctx)	// I assume there is always space, due to TAG in the end of the CT
+	MOVOU B0, T1
+
+	// The seal output usually reserves a full 16-byte tag, so a single
+	// 16-byte store is safe whenever dst has room for it.
+	MOVQ dst_len+16(FP), aluCTR
+	ADDQ dst+8(FP), aluCTR
+	SUBQ ctx, aluCTR
+	CMPQ aluCTR, $16
+	JAE gcmEncTailStore16
+
+	// Otherwise store exactly ptxLen bytes, 8/4/2/1 at a time.
+	TESTQ $8, ptxLen
+	JZ gcmEncTailStore4
+	PEXTRQ $0, T1, (ctx)
+	PSRLDQ $8, T1
+	ADDQ $8, ctx
+gcmEncTailStore4:
+	TESTQ $4, ptxLen
+	JZ gcmEncTailStore2
+	PEXTRD $0, T1, (ctx)
+	PSRLDQ $4, T1
+	ADDQ $4, ctx
+gcmEncTailStore2:
+	TESTQ $2, ptxLen
+	JZ gcmEncTailStore1
+	PEXTRW $0, T1, (ctx)
+	PSRLDQ $2, T1
+	ADDQ $2, ctx
+gcmEncTailStore1:
+	TESTQ $1, ptxLen
+	JZ gcmEncTailStored
+	PEXTRB $0, T1, (ctx)
+	JMP gcmEncTailStored
+gcmEncTailStore16:
+	MOVOU T1, (ctx)
+gcmEncTailStored:
 	gcmEncDataStep(B0)
 
 gcmSm4EncDone:
@@ -1172,25 +1226,78 @@ avx2GcmSm4EncTail:
 	VMOVDQU (16*0)(BP), B0
 	VMOVDQU B0, T0
 
-	LEAQ -1(ptx)(ptxLen*1), ptx
-
 	MOVQ ptxLen, aluTMP
 	SHLQ $4, aluTMP
 
 	LEAQ andMask<>(SB), aluCTR
 	VMOVDQU -16(aluCTR)(aluTMP*1), T1
+
+	// Load exactly ptxLen bytes from the end of the source tail into the
+	// low bytes of B0, zero-padding the rest.
+	ADDQ ptxLen, ptx
 	VPXOR B0, B0, B0
-
-avx2PtxLoadLoop:
-		VPSLLDQ $1, B0, B0
-		VPINSRB $0, (ptx), B0, B0
-		LEAQ -1(ptx), ptx
-		DECQ ptxLen
-	JNE avx2PtxLoadLoop
-
+	TESTQ $8, ptxLen
+	JZ avx2EncTailLoad4
+	SUBQ $8, ptx
+	VPSLLDQ $8, B0, B0
+	VPINSRQ $0, (ptx), B0, B0
+avx2EncTailLoad4:
+	TESTQ $4, ptxLen
+	JZ avx2EncTailLoad2
+	SUBQ $4, ptx
+	VPSLLDQ $4, B0, B0
+	VPINSRD $0, (ptx), B0, B0
+avx2EncTailLoad2:
+	TESTQ $2, ptxLen
+	JZ avx2EncTailLoad1
+	SUBQ $2, ptx
+	VPSLLDQ $2, B0, B0
+	VPINSRW $0, (ptx), B0, B0
+avx2EncTailLoad1:
+	TESTQ $1, ptxLen
+	JZ avx2EncTailLoaded
+	SUBQ $1, ptx
+	VPSLLDQ $1, B0, B0
+	VPINSRB $0, (ptx), B0, B0
+avx2EncTailLoaded:
 	VPXOR T0, B0, B0
 	VPAND T1, B0, B0
-	VMOVDQU B0, (ctx)	// I assume there is always space, due to TAG in the end of the CT
+	VMOVDQU B0, T0
+
+	// The seal output usually reserves a full 16-byte tag, so a single
+	// 16-byte store is safe whenever dst has room for it.
+	MOVQ dst_len+16(FP), aluCTR
+	ADDQ dst+8(FP), aluCTR
+	SUBQ ctx, aluCTR
+	CMPQ aluCTR, $16
+	JAE avx2EncTailStore16
+
+	// Otherwise store exactly ptxLen bytes, 8/4/2/1 at a time.
+	TESTQ $8, ptxLen
+	JZ avx2EncTailStore4
+	VPEXTRQ $0, T0, (ctx)
+	VPSRLDQ $8, T0, T0
+	ADDQ $8, ctx
+avx2EncTailStore4:
+	TESTQ $4, ptxLen
+	JZ avx2EncTailStore2
+	VPEXTRD $0, T0, (ctx)
+	VPSRLDQ $4, T0, T0
+	ADDQ $4, ctx
+avx2EncTailStore2:
+	TESTQ $2, ptxLen
+	JZ avx2EncTailStore1
+	VPEXTRW $0, T0, (ctx)
+	VPSRLDQ $2, T0, T0
+	ADDQ $2, ctx
+avx2EncTailStore1:
+	TESTQ $1, ptxLen
+	JZ avx2EncTailStored
+	VPEXTRB $0, T0, (ctx)
+	JMP avx2EncTailStored
+avx2EncTailStore16:
+	VMOVDQU T0, (ctx)
+avx2EncTailStored:
 	avxGcmEncDataStep(B0)
 
 avx2GcmSm4EncDone:
@@ -1498,7 +1605,45 @@ gcmSm4DecTail:
 	LEAQ andMask<>(SB), aluCTR
 	MOVOU -16(aluCTR)(aluTMP*1), T1
 
-	MOVOU (ctx), B0	// I assume there is TAG attached to the ctx, and there is no read overflow
+	// The ciphertext input usually still has a full tag in its backing
+	// array, so a single 16-byte load is safe whenever src has room.
+	MOVQ src_cap+48(FP), aluCTR
+	ADDQ src_base+32(FP), aluCTR
+	SUBQ ctx, aluCTR
+	CMPQ aluCTR, $16
+	JB gcmDecTailLoadExact
+	MOVOU (ctx), B0
+	JMP gcmDecTailLoaded
+
+	// Otherwise load exactly ptxLen bytes from the end of the tail into the
+	// low bytes of B0, zero-padding the rest.
+gcmDecTailLoadExact:
+	ADDQ ptxLen, ctx
+	PXOR B0, B0
+	TESTQ $8, ptxLen
+	JZ gcmDecTailLoad4
+	SUBQ $8, ctx
+	PSLLDQ $8, B0
+	PINSRQ $0, (ctx), B0
+gcmDecTailLoad4:
+	TESTQ $4, ptxLen
+	JZ gcmDecTailLoad2
+	SUBQ $4, ctx
+	PSLLDQ $4, B0
+	PINSRD $0, (ctx), B0
+gcmDecTailLoad2:
+	TESTQ $2, ptxLen
+	JZ gcmDecTailLoad1
+	SUBQ $2, ctx
+	PSLLDQ $2, B0
+	PINSRW $0, (ctx), B0
+gcmDecTailLoad1:
+	TESTQ $1, ptxLen
+	JZ gcmDecTailLoaded
+	SUBQ $1, ctx
+	PSLLDQ $1, B0
+	PINSRB $0, (ctx), B0
+gcmDecTailLoaded:
 	PAND T1, B0
 
 	MOVOU B0, T1
@@ -1507,13 +1652,28 @@ gcmSm4DecTail:
 	MOVOU (16*0)(BP), B0
 	PXOR T1, B0
 
-ptxStoreLoop:
-		PEXTRB $0, B0, (ptx)
-		PSRLDQ $1, B0
-		LEAQ 1(ptx), ptx
-		DECQ ptxLen
-
-	JNE ptxStoreLoop
+	// Store exactly ptxLen bytes, 8/4/2/1 at a time.
+	TESTQ $8, ptxLen
+	JZ gcmDecTailStore4
+	PEXTRQ $0, B0, (ptx)
+	PSRLDQ $8, B0
+	ADDQ $8, ptx
+gcmDecTailStore4:
+	TESTQ $4, ptxLen
+	JZ gcmDecTailStore2
+	PEXTRD $0, B0, (ptx)
+	PSRLDQ $4, B0
+	ADDQ $4, ptx
+gcmDecTailStore2:
+	TESTQ $2, ptxLen
+	JZ gcmDecTailStore1
+	PEXTRW $0, B0, (ptx)
+	PSRLDQ $2, B0
+	ADDQ $2, ptx
+gcmDecTailStore1:
+	TESTQ $1, ptxLen
+	JZ gcmSm4DecDone
+	PEXTRB $0, B0, (ptx)
 
 gcmSm4DecDone:
 	MOVOU ACC0, (tPtr)
@@ -1727,7 +1887,45 @@ avx2GcmSm4DecTail:
 	LEAQ andMask<>(SB), aluCTR
 	VMOVDQU -16(aluCTR)(aluTMP*1), T1 // Fetch and-mask according ptxLen
 
-	VMOVDQU (ctx), B0	// I assume there is TAG attached to the ctx, and there is no read overflow
+	// The ciphertext input usually still has a full tag in its backing
+	// array, so a single 16-byte load is safe whenever src has room.
+	MOVQ src_cap+48(FP), aluCTR
+	ADDQ src_base+32(FP), aluCTR
+	SUBQ ctx, aluCTR
+	CMPQ aluCTR, $16
+	JB avx2DecTailLoadExact
+	VMOVDQU (ctx), B0
+	JMP avx2DecTailLoaded
+
+	// Otherwise load exactly ptxLen bytes from the end of the tail into the
+	// low bytes of B0, zero-padding the rest.
+avx2DecTailLoadExact:
+	ADDQ ptxLen, ctx
+	VPXOR B0, B0, B0
+	TESTQ $8, ptxLen
+	JZ avx2DecTailLoad4
+	SUBQ $8, ctx
+	VPSLLDQ $8, B0, B0
+	VPINSRQ $0, (ctx), B0, B0
+avx2DecTailLoad4:
+	TESTQ $4, ptxLen
+	JZ avx2DecTailLoad2
+	SUBQ $4, ctx
+	VPSLLDQ $4, B0, B0
+	VPINSRD $0, (ctx), B0, B0
+avx2DecTailLoad2:
+	TESTQ $2, ptxLen
+	JZ avx2DecTailLoad1
+	SUBQ $2, ctx
+	VPSLLDQ $2, B0, B0
+	VPINSRW $0, (ctx), B0, B0
+avx2DecTailLoad1:
+	TESTQ $1, ptxLen
+	JZ avx2DecTailLoaded
+	SUBQ $1, ctx
+	VPSLLDQ $1, B0, B0
+	VPINSRB $0, (ctx), B0, B0
+avx2DecTailLoaded:
 	VPAND T1, B0, B0  // Just keep ptxLen bytes, others will be zero
 
 	VMOVDQU B0, T1
@@ -1735,13 +1933,28 @@ avx2GcmSm4DecTail:
 	VMOVDQU (16*0)(BP), B0
 	VPXOR T1, B0, B0
 
-avx2PtxStoreLoop:
-		VPEXTRB $0, B0, (ptx)
-		VPSRLDQ $1, B0, B0
-		LEAQ 1(ptx), ptx
-		DECQ ptxLen
-
-	JNE avx2PtxStoreLoop
+	// Store exactly ptxLen bytes, 8/4/2/1 at a time.
+	TESTQ $8, ptxLen
+	JZ avx2DecTailStore4
+	VPEXTRQ $0, B0, (ptx)
+	VPSRLDQ $8, B0, B0
+	ADDQ $8, ptx
+avx2DecTailStore4:
+	TESTQ $4, ptxLen
+	JZ avx2DecTailStore2
+	VPEXTRD $0, B0, (ptx)
+	VPSRLDQ $4, B0, B0
+	ADDQ $4, ptx
+avx2DecTailStore2:
+	TESTQ $2, ptxLen
+	JZ avx2DecTailStore1
+	VPEXTRW $0, B0, (ptx)
+	VPSRLDQ $2, B0, B0
+	ADDQ $2, ptx
+avx2DecTailStore1:
+	TESTQ $1, ptxLen
+	JZ avx2GcmSm4DecDone
+	VPEXTRB $0, B0, (ptx)
 
 avx2GcmSm4DecDone:
 	VMOVDQU ACC0, (tPtr)

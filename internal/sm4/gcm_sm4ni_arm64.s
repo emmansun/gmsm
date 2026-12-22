@@ -188,10 +188,9 @@ singlesLoop:
 singlesLast:
 		VLD1.P	16(srcPtr), [T0.B16]
 		VEOR	T0.B16, B0.B16, B0.B16
-
-encReduce:
 		VST1.P	[B0.B16], 16(dstPtr)
 
+encReduce:
 		VREV64	B0.B16, B0.B16
 		VEOR	ACC0.B16, B0.B16, B0.B16
 
@@ -240,13 +239,35 @@ ld1:
 	VMOV	H0, T0.B[0]
 	VMOV	H1, T3.B[0]
 ld0:
-	MOVD	ZR, srcPtrLen
 	VMOV	CTR.B16, B0.B16
 	sm4eEnc1block()
 
 tailLast:
 	VEOR	T0.B16, B0.B16, B0.B16
 	VAND	T3.B16, B0.B16, B0.B16
+	// Store only srcPtrLen bytes, from a copy, since storing shifts the
+	// copy and B0 is the GHASH input of encReduce.
+	VMOV	B0.B16, T0.B16
+	TBZ	$3, srcPtrLen, tailStore4
+	VMOV	T0.D[0], H0
+	MOVD.P	H0, 8(dstPtr)
+	VEXT	$8, ZERO.B16, T0.B16, T0.B16
+tailStore4:
+	TBZ	$2, srcPtrLen, tailStore2
+	VMOV	T0.S[0], H0
+	MOVW.P	H0, 4(dstPtr)
+	VEXT	$4, ZERO.B16, T0.B16, T0.B16
+tailStore2:
+	TBZ	$1, srcPtrLen, tailStore1
+	VMOV	T0.H[0], H0
+	MOVH.P	H0, 2(dstPtr)
+	VEXT	$2, ZERO.B16, T0.B16, T0.B16
+tailStore1:
+	TBZ	$0, srcPtrLen, tailStore0
+	VMOV	T0.B[0], H0
+	MOVB.P	H0, 1(dstPtr)
+tailStore0:
+	MOVD	ZR, srcPtrLen
 	B	encReduce
 
 done:
@@ -390,9 +411,29 @@ tail:
 	sm4eEnc1block()
 
 tailLast:
-	// Assuming it is safe to load past dstPtr due to the presence of the tag
-	// B5 stored last ciphertext
-	VLD1	(srcPtr), [B5.B16]
+	// Load only srcPtrLen bytes into the low bytes of B5, zero-padded,
+	// to avoid reading past the source buffer when the tag is short.
+	VEOR	B5.B16, B5.B16, B5.B16
+	ADD	srcPtrLen, srcPtr
+	TBZ	$3, srcPtrLen, tailLoad4
+	MOVD.W	-8(srcPtr), H0
+	VMOV	H0, B5.D[0]
+tailLoad4:
+	TBZ	$2, srcPtrLen, tailLoad2
+	MOVW.W	-4(srcPtr), H0
+	VEXT	$12, B5.B16, ZERO.B16, B5.B16
+	VMOV	H0, B5.S[0]
+tailLoad2:
+	TBZ	$1, srcPtrLen, tailLoad1
+	MOVH.W	-2(srcPtr), H0
+	VEXT	$14, B5.B16, ZERO.B16, B5.B16
+	VMOV	H0, B5.H[0]
+tailLoad1:
+	TBZ	$0, srcPtrLen, tailLoad0
+	MOVB.W	-1(srcPtr), H0
+	VEXT	$15, B5.B16, ZERO.B16, B5.B16
+	VMOV	H0, B5.B[0]
+tailLoad0:
 
 	VEOR	B5.B16, B0.B16, B0.B16
 

@@ -5,33 +5,66 @@ import (
 	"errors"
 )
 
+// maxBERNestingDepth bounds the constructed-element nesting accepted by
+// readObject: at most this many constructed elements may enclose a
+// primitive value. Real CMS structures are shallow, and the limit keeps
+// attacker-controlled recursion depth and total decoding work bounded.
+const maxBERNestingDepth = 64
+
+var errBERNestingDepth = errors.New("ber2der: BER nesting depth exceeds limit")
+
 type asn1Object interface {
 	EncodeTo(writer *bytes.Buffer) error
+	encodedLength() int
+	isCanonical() bool
 }
 
 type asn1Structured struct {
 	tagBytes []byte
 	content  []asn1Object
+	// length is the DER-encoded length of content, computed while parsing.
+	length int
+	// canonical reports whether re-encoding this object reproduces the
+	// original bytes exactly (not whether it is strictly DER, e.g. tag bytes
+	// are copied verbatim).
+	canonical bool
+}
+
+func (s asn1Structured) encodedLength() int {
+	return len(s.tagBytes) + encodedLengthSize(s.length) + s.length
+}
+
+func (s asn1Structured) isCanonical() bool {
+	return s.canonical
 }
 
 func (s asn1Structured) EncodeTo(out *bytes.Buffer) error {
-	inner := new(bytes.Buffer)
+	out.Write(s.tagBytes)
+	if err := encodeLength(out, s.length); err != nil {
+		return err
+	}
 	for _, obj := range s.content {
-		err := obj.EncodeTo(inner)
-		if err != nil {
+		if err := obj.EncodeTo(out); err != nil {
 			return err
 		}
 	}
-	out.Write(s.tagBytes)
-	encodeLength(out, inner.Len())
-	out.Write(inner.Bytes())
 	return nil
 }
 
 type asn1Primitive struct {
 	tagBytes []byte
-	length   int
 	content  []byte
+	// canonical reports whether re-encoding this object reproduces the
+	// original bytes exactly.
+	canonical bool
+}
+
+func (p asn1Primitive) encodedLength() int {
+	return len(p.tagBytes) + encodedLengthSize(len(p.content)) + len(p.content)
+}
+
+func (p asn1Primitive) isCanonical() bool {
+	return p.canonical
 }
 
 func (p asn1Primitive) EncodeTo(out *bytes.Buffer) error {
@@ -39,7 +72,7 @@ func (p asn1Primitive) EncodeTo(out *bytes.Buffer) error {
 	if err != nil {
 		return err
 	}
-	if err = encodeLength(out, p.length); err != nil {
+	if err = encodeLength(out, len(p.content)); err != nil {
 		return err
 	}
 	out.Write(p.content)
@@ -50,15 +83,20 @@ func ber2der(ber []byte) ([]byte, error) {
 	if len(ber) == 0 {
 		return nil, errors.New("ber2der: input ber is empty")
 	}
-	out := new(bytes.Buffer)
 
-	obj, offset, err := readObject(ber, 0)
+	obj, offset, err := readObject(ber, 0, 0)
 	if err != nil {
 		return nil, err
 	}
 	if offset < len(ber) {
 		return nil, errors.New("ber2der: trailing data after the top-level element")
 	}
+	if obj.isCanonical() {
+		// Already canonical DER: re-encoding would reproduce the input bytes.
+		return ber, nil
+	}
+	out := new(bytes.Buffer)
+	out.Grow(obj.encodedLength())
 	if err := obj.EncodeTo(out); err != nil {
 		return nil, err
 	}
@@ -66,7 +104,15 @@ func ber2der(ber []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// encodes lengths that are longer than 127 into string of bytes
+// encodedLengthSize returns the size of a DER length encoding for length.
+func encodedLengthSize(length int) int {
+	if length >= 128 {
+		return 1 + lengthLength(length)
+	}
+	return 1
+}
+
+// encodes the lengths that are longer than 127 into string of bytes
 func marshalLongLength(out *bytes.Buffer, i int) (err error) {
 	n := lengthLength(i)
 
@@ -124,7 +170,10 @@ func encodeLength(out *bytes.Buffer, length int) (err error) {
 	return
 }
 
-func readObject(ber []byte, offset int) (asn1Object, int, error) {
+func readObject(ber []byte, offset, depth int) (asn1Object, int, error) {
+	if depth > maxBERNestingDepth {
+		return nil, 0, errBERNestingDepth
+	}
 	berLen := len(ber)
 	if offset >= berLen {
 		return nil, 0, errors.New("ber2der: offset is after end of ber data")
@@ -174,6 +223,7 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 		return nil, 0, errors.New("ber2der: cannot move offset forward, end of ber data reached")
 	}
 	indefinite := false
+	lengthCanonical := true
 	if l > 0x80 {
 		numberOfBytes := (int)(l & 0x7F)
 		if numberOfBytes > 4 { // int is only guaranteed to be 32bit
@@ -197,8 +247,12 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 				return nil, 0, errors.New("ber2der: cannot move offset forward, end of ber data reached")
 			}
 		}
+		if length < 128 || numberOfBytes != lengthLength(length) {
+			lengthCanonical = false
+		}
 	} else if l == 0x80 {
 		indefinite = true
+		lengthCanonical = false
 	} else {
 		length = (int)(l)
 	}
@@ -206,10 +260,12 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 		return nil, 0, errors.New("ber2der: invalid negative value found in BER tag length")
 	}
 	//fmt.Printf("--> length        : %d\n", length)
-	contentEnd := offset + length
-	if contentEnd > len(ber) {
+	// Check the remaining length before adding so offset+length cannot
+	// overflow on 32-bit platforms where length may be up to 0x7FFFFFFF.
+	if length > berLen-offset {
 		return nil, 0, errors.New("ber2der: BER tag length is more than available data")
 	}
+	contentEnd := offset + length
 	debugprint("--> content start : %d\n", offset)
 	debugprint("--> content end   : %d\n", contentEnd)
 	debugprint("--> content       : % X\n", ber[offset:contentEnd])
@@ -219,12 +275,14 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 	}
 	if kind == 0 {
 		obj = asn1Primitive{
-			tagBytes: ber[tagStart:tagEnd],
-			length:   length,
-			content:  ber[offset:contentEnd],
+			tagBytes:  ber[tagStart:tagEnd],
+			content:   ber[offset:contentEnd],
+			canonical: lengthCanonical,
 		}
 	} else {
 		var subObjects []asn1Object
+		contentLength := 0
+		allCanonical := true
 		for {
 			if indefinite {
 				// The end-of-contents octets belong to this element, not to
@@ -244,15 +302,21 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 			}
 			var subObj asn1Object
 			var err error
-			subObj, offset, err = readObject(ber, offset)
+			subObj, offset, err = readObject(ber, offset, depth+1)
 			if err != nil {
 				return nil, 0, err
 			}
 			subObjects = append(subObjects, subObj)
+			contentLength += subObj.encodedLength()
+			if !subObj.isCanonical() {
+				allCanonical = false
+			}
 		}
 		obj = asn1Structured{
-			tagBytes: ber[tagStart:tagEnd],
-			content:  subObjects,
+			tagBytes:  ber[tagStart:tagEnd],
+			content:   subObjects,
+			length:    contentLength,
+			canonical: !indefinite && lengthCanonical && allCanonical && offset == contentEnd && contentLength == length,
 		}
 	}
 
@@ -269,7 +333,7 @@ func isIndefiniteTermination(ber []byte, offset int) (bool, error) {
 		return false, errors.New("ber2der: Invalid BER format")
 	}
 
-	return bytes.Index(ber[offset:], []byte{0x0, 0x0}) == 0, nil
+	return ber[offset] == 0x0 && ber[offset+1] == 0x0, nil
 }
 
 func debugprint(format string, a ...any) {

@@ -125,6 +125,9 @@ type pbkdf2Params struct {
 }
 
 func (p pbkdf2Params) DeriveKey(oidKDF asn1.ObjectIdentifier, password []byte, size int) (key []byte, err error) {
+	if err := validateIterationCount(p.IterationCount); err != nil {
+		return nil, err
+	}
 	h, err := newHashFromPRF(oidKDF, p.PRF)
 	if err != nil {
 		return nil, err

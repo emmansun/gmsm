@@ -664,10 +664,31 @@ ld1:
 	VMOV	H0, T0.B[0]
 	VMOV	H1, T3.B[0]
 ld0:
-	MOVD	ZR, srcPtrLen
 	VEOR	T0.B16, K0.B16, K0.B16
 	VAND	T3.B16, K0.B16, K0.B16
-	VST1.P  [K0.B16], 16(dstPtr)
+	// Store only srcPtrLen bytes, from a copy, since storing shifts the
+	// copy and K0 is the GHASH input of mulRoundSingle.
+	VMOV	K0.B16, T0.B16
+	TBZ	$3, srcPtrLen, encTailStore4
+	VMOV	T0.D[0], H0
+	MOVD.P	H0, 8(dstPtr)
+	VEXT	$8, ZERO.B16, T0.B16, T0.B16
+encTailStore4:
+	TBZ	$2, srcPtrLen, encTailStore2
+	VMOV	T0.S[0], H0
+	MOVW.P	H0, 4(dstPtr)
+	VEXT	$4, ZERO.B16, T0.B16, T0.B16
+encTailStore2:
+	TBZ	$1, srcPtrLen, encTailStore1
+	VMOV	T0.H[0], H0
+	MOVH.P	H0, 2(dstPtr)
+	VEXT	$2, ZERO.B16, T0.B16, T0.B16
+encTailStore1:
+	TBZ	$0, srcPtrLen, encTailStore0
+	VMOV	T0.B[0], H0
+	MOVB.P	H0, 1(dstPtr)
+encTailStore0:
+	MOVD	ZR, srcPtrLen
 	mulRoundSingle(K0)
 
 encDone:
@@ -920,8 +941,30 @@ decSinglesEnc4Blocks:
 
 decTail:
 	CBZ	srcPtrLen, decDone
-	// Assuming it is safe to load past dstPtr due to the presence of the tag
-	VLD1	(srcPtr), [B5.B16]
+
+	// Load only srcPtrLen bytes into the low bytes of B5, zero-padded,
+	// to avoid reading past the source buffer when the tag is short.
+	VEOR	B5.B16, B5.B16, B5.B16
+	ADD	srcPtrLen, srcPtr
+	TBZ	$3, srcPtrLen, decTailLoad4
+	MOVD.W	-8(srcPtr), H0
+	VMOV	H0, B5.D[0]
+decTailLoad4:
+	TBZ	$2, srcPtrLen, decTailLoad2
+	MOVW.W	-4(srcPtr), H0
+	VEXT	$12, B5.B16, ZERO.B16, B5.B16
+	VMOV	H0, B5.S[0]
+decTailLoad2:
+	TBZ	$1, srcPtrLen, decTailLoad1
+	MOVH.W	-2(srcPtr), H0
+	VEXT	$14, B5.B16, ZERO.B16, B5.B16
+	VMOV	H0, B5.H[0]
+decTailLoad1:
+	TBZ	$0, srcPtrLen, decTailLoad0
+	MOVB.W	-1(srcPtr), H0
+	VEXT	$15, B5.B16, ZERO.B16, B5.B16
+	VMOV	H0, B5.B[0]
+decTailLoad0:
 
 	VEOR	B5.B16, K0.B16, B0.B16
 

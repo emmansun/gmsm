@@ -77,12 +77,28 @@ func NewPbeWithSHA1AndRC2CBC(rand io.Reader, saltLen, iterations int) (*PBES1, e
 	return newPBES1(rand, pbeWithSHA1AndRC2CBC, saltLen, iterations)
 }
 
-// Key returns the key derived from the password according PBKDF1.
-func (pbes1 *PBES1) key(password []byte) ([]byte, error) {
+func (pbes1 *PBES1) parseParameters() (*pbeParameter, error) {
 	param := new(pbeParameter)
-	if _, err := asn1.Unmarshal(pbes1.Algorithm.Parameters.FullBytes, param); err != nil {
+	rest, err := asn1.Unmarshal(pbes1.Algorithm.Parameters.FullBytes, param)
+	if err != nil {
 		return nil, err
 	}
+	if len(rest) != 0 {
+		return nil, asn1.SyntaxError{Msg: "trailing data"}
+	}
+	return param, nil
+}
+
+// Key returns the key derived from the password according PBKDF1.
+func (pbes1 *PBES1) key(password []byte) ([]byte, error) {
+	param, err := pbes1.parseParameters()
+	if err != nil {
+		return nil, err
+	}
+	return pbes1.deriveKey(param, password)
+}
+
+func (pbes1 *PBES1) deriveKey(param *pbeParameter, password []byte) ([]byte, error) {
 	var hash hash.Hash
 	switch {
 	case pbes1.Algorithm.Algorithm.Equal(pbeWithMD2AndDESCBC) || pbes1.Algorithm.Algorithm.Equal(pbeWithMD2AndRC2CBC):
@@ -138,8 +154,18 @@ func (pbes1 *PBES1) Encrypt(rand io.Reader, password, plaintext []byte) (*pkix.A
 	return &pbes1.Algorithm, ciphertext, nil
 }
 
+// Decrypt decrypts the given ciphertext using the given password.
+// It returns ErrKDFParametersOutOfRange if the decoded iteration count is invalid
+// or exceeds the limit returned by GetKDFLimits.
 func (pbes1 *PBES1) Decrypt(password, ciphertext []byte) ([]byte, KDFParameters, error) {
-	key, err := pbes1.key(password)
+	param, err := pbes1.parseParameters()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := validateIterationCount(param.Iteration); err != nil {
+		return nil, nil, err
+	}
+	key, err := pbes1.deriveKey(param, password)
 	if err != nil {
 		return nil, nil, err
 	}

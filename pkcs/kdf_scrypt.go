@@ -29,6 +29,9 @@ type scryptParams struct {
 }
 
 func (p scryptParams) DeriveKey(oidKDF asn1.ObjectIdentifier, password []byte, size int) (key []byte, err error) {
+	if err := validateScryptParams(p.CostParameter, p.BlockSize, p.ParallelizationParameter); err != nil {
+		return nil, err
+	}
 	return scrypt.Key(password, p.Salt, p.CostParameter, p.BlockSize,
 		p.ParallelizationParameter, size)
 }

@@ -688,36 +688,7 @@ gcmSm4niEncSingle:
 
 gcmSm4niEncPartial:
 	BEQZ ptxLen, encDone
-	ADD $(8 + 1*16), RSP, X22
-	MOV $8, X20
-	BLT ptxLen, X20, partial4CopyIn
-	MOV (ptx), X20
-	MOV X20, (X22)
-	ADD $8, X22, X22
-	ADD $8, ptx, ptx
-	SUB $8, ptxLen, ptxLen
 
-partial4CopyIn:
-	MOV $4, X20
-	BLT ptxLen, X20, partialCopyIn
-	MOVWU (ptx), X20
-	MOVW X20, (X22)
-	ADD $4, X22, X22
-	ADD $4, ptx, ptx
-	SUB $4, ptxLen, ptxLen
-
-partialCopyIn:
-	BEQZ ptxLen, partialDataReady
-	
-partialCopyInLoop:
-		MOVBU (ptx), X20
-		MOVB X20, (X22)
-		ADD $1, X22, X22
-		ADD $1, ptx, ptx
-		SUB $1, ptxLen, ptxLen
-		BNEZ ptxLen, partialCopyIn
-
-partialDataReady:
 	// Load the 1 counters
 	ADD $(8 + 0*16), RSP, X20
 	VLE32V (X20), V4
@@ -731,10 +702,13 @@ partialDataReady:
 	VSM4R_VS(4, 22) // VSM4RVS	V22, V4
 	VRGATHERVV	V24, V4, V26
 	VREV8V	V26, V26
-	ADD $16, X20, X20
-	VLE32V (X20), V4
+
+	// Process exactly ptxLen bytes (vl=ptxLen with SEW=8) so that the
+	// load and store never touch bytes past the end of either buffer.
+	VSETVLI ptxLen, E8, M1, TA, MA, X0
+	VLE8V (ptx), V4
 	VXORVV V4, V26, V4
-	VSE32V V4, (ctx)  // // I assume there is always space, due to TAG in the end of the CT
+	VSE8V V4, (ctx)
 
 encDone:
 	RET
@@ -857,38 +831,13 @@ gcmSm4niDecPartial:
 	VSM4R_VS(4, 22) // VSM4RVS	V22, V4
 	VRGATHERVV	V24, V4, V26
 	VREV8V	V26, V26
-	VLE32V (ctx), V4     // I assume there is TAG attached to the ctx, and there is no read overflow
+
+	// Process exactly ptxLen bytes (vl=ptxLen with SEW=8) so that the
+	// load and store never touch bytes past the end of either buffer.
+	VSETVLI ptxLen, E8, M1, TA, MA, X0
+	VLE8V (ctx), V4
 	VXORVV V4, V26, V4
-	ADD $(8 + 1*16), RSP, X22
-	VSE32V V4, (X22)
-
-	MOV $8, X20
-	BLT ptxLen, X20, partial4CopyOut
-	MOV (X22), X20
-	MOV X20, (ptx)
-	ADD $8, X22, X22
-	ADD $8, ptx, ptx
-	SUB $8, ptxLen, ptxLen
-
-partial4CopyOut:
-	MOV $4, X20
-	BLT ptxLen, X20, partialCopyOut
-	MOVWU (X22), X20
-	MOVW X20, (ptx)
-	ADD $4, X22, X22
-	ADD $4, ptx, ptx
-	SUB $4, ptxLen, ptxLen
-
-partialCopyOut:
-	BEQZ ptxLen, decDone
-
-partialCopyOutLoop:
-		MOVBU (X22), X20
-		MOVB X20, (ptx)
-		ADD $1, X22, X22
-		ADD $1, ptx, ptx
-		SUB $1, ptxLen, ptxLen
-		BNEZ ptxLen, partialCopyOutLoop
+	VSE8V V4, (ptx)
 
 decDone:
 	RET

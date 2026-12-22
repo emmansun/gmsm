@@ -35,6 +35,8 @@ var (
 	errInvalidIVLength = errors.New("pbes: IV length must equal block size")
 	// errInvalidCiphertextLength is returned when the ciphertext is not a whole number of blocks.
 	errInvalidCiphertextLength = errors.New("pbes: ciphertext length must be a multiple of the block size")
+	// errInvalidCipherParameters is returned when the cipher parameters cannot be decoded or have trailing data.
+	errInvalidCipherParameters = errors.New("pbes: invalid cipher parameters")
 )
 
 // RegisterCipher registers a function that returns a new instance of the given
@@ -156,8 +158,9 @@ func (c *cbcBlockCipher) Decrypt(key []byte, parameters *asn1.RawValue, cipherte
 	}
 
 	var iv []byte
-	if _, err := asn1.Unmarshal(parameters.FullBytes, &iv); err != nil {
-		return nil, errors.New("pbes: invalid cipher parameters")
+	rest, err := asn1.Unmarshal(parameters.FullBytes, &iv)
+	if err != nil || len(rest) != 0 {
+		return nil, errInvalidCipherParameters
 	}
 
 	return cbcDecrypt(block, iv, ciphertext)
@@ -240,9 +243,9 @@ func (c *gcmBlockCipher) Decrypt(key []byte, parameters *asn1.RawValue, cipherte
 		return nil, err
 	}
 	params := gcmParameters{}
-	_, err = asn1.Unmarshal(parameters.FullBytes, &params)
-	if err != nil {
-		return nil, err
+	rest, err := asn1.Unmarshal(parameters.FullBytes, &params)
+	if err != nil || len(rest) != 0 {
+		return nil, errInvalidCipherParameters
 	}
 	aead, err := cipher.NewGCMWithNonceSize(block, len(params.Nonce))
 	if err != nil {

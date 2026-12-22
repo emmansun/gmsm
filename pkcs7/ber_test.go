@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -100,6 +101,176 @@ func TestBer2Der_NestedMultipleIndefinite(t *testing.T) {
 		t.Errorf("Cannot parse resulting DER because: %v", err)
 	} else if len(rest) > 0 {
 		t.Errorf("Resulting DER has trailing data: % X", rest)
+	}
+}
+
+func nestedIndefiniteBER(depth int) []byte {
+	ber := make([]byte, 0, depth*4+3)
+	for i := 0; i < depth; i++ {
+		ber = append(ber, 0x30, 0x80)
+	}
+	ber = append(ber, 0x02, 0x01, 0x01)
+	for i := 0; i < depth; i++ {
+		ber = append(ber, 0x00, 0x00)
+	}
+	return ber
+}
+
+func nestedDefiniteBER(depth int) []byte {
+	content := []byte{0x02, 0x01, 0x01}
+	for i := 0; i < depth; i++ {
+		var buf bytes.Buffer
+		buf.WriteByte(0x30)
+		if err := encodeLength(&buf, len(content)); err != nil {
+			panic(err)
+		}
+		buf.Write(content)
+		content = buf.Bytes()
+	}
+	return content
+}
+
+func TestBer2Der_NestingDepthLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		make func(int) []byte
+	}{
+		{"indefinite", nestedIndefiniteBER},
+		{"definite", nestedDefiniteBER},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Nesting up to the limit is accepted and produces valid,
+			// idempotent DER.
+			der, err := ber2der(tt.make(maxBERNestingDepth))
+			if err != nil {
+				t.Fatalf("ber2der rejected nesting depth %d: %v", maxBERNestingDepth, err)
+			}
+			if len(der) == 0 {
+				t.Fatal("ber2der returned empty DER")
+			}
+			der2, err := ber2der(der)
+			if err != nil {
+				t.Fatalf("ber2der failed on its own output: %v", err)
+			}
+			if !bytes.Equal(der, der2) {
+				t.Fatal("ber2der is not idempotent on boundary output")
+			}
+			var raw asn1.RawValue
+			rest, err := asn1.Unmarshal(der, &raw)
+			if err != nil {
+				t.Fatalf("asn1.Unmarshal rejected boundary DER: %v", err)
+			}
+			if len(rest) > 0 {
+				t.Fatalf("boundary DER has trailing data: % X", rest)
+			}
+
+			// One level beyond the limit is rejected with a descriptive error.
+			_, err = ber2der(tt.make(maxBERNestingDepth + 1))
+			if err == nil {
+				t.Fatalf("ber2der accepted nesting depth %d", maxBERNestingDepth+1)
+			}
+			if !errors.Is(err, errBERNestingDepth) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+
+	// Attacker-controlled deep input must fail immediately rather than
+	// recursing and re-encoding at every level.
+	_, err := ber2der(nestedIndefiniteBER(50000))
+	if err == nil {
+		t.Fatal("ber2der accepted deeply nested input")
+	}
+	if !errors.Is(err, errBERNestingDepth) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if _, err := Parse(nestedIndefiniteBER(1000)); !errors.Is(err, errBERNestingDepth) {
+		t.Fatalf("Parse() error = %v, want nesting depth error", err)
+	}
+}
+
+func TestBer2Der_LengthOverflow(t *testing.T) {
+	t.Parallel()
+
+	// On 32-bit platforms offset+length could wrap negative before the
+	// bounds check, causing a slice panic in debugprint arguments.
+	for _, input := range [][]byte{
+		{0x30, 0x84, 0x7F, 0xFF, 0xFF, 0xFF},
+		{0x04, 0x84, 0x7F, 0xFF, 0xFF, 0xFF, 0x01},
+	} {
+		_, err := ber2der(input)
+		if err == nil || !strings.Contains(err.Error(), "more than available data") {
+			t.Fatalf("ber2der(% X) error = %v, want length error", input, err)
+		}
+	}
+}
+
+func TestBer2Der_CanonicalFastPath(t *testing.T) {
+	t.Parallel()
+
+	// Canonical DER is returned without re-encoding, sharing the input bytes.
+	der := []byte{0x30, 0x03, 0x02, 0x01, 0x01}
+	got, err := ber2der(der)
+	if err != nil {
+		t.Fatalf("ber2der failed: %v", err)
+	}
+	if !bytes.Equal(got, der) {
+		t.Fatalf("ber2der changed canonical input: % X", got)
+	}
+	if &got[0] != &der[0] {
+		t.Fatal("ber2der re-encoded canonical DER instead of returning input")
+	}
+
+	// Empty constructed element and minimal long-form lengths are canonical.
+	content128 := make([]byte, 126)
+	canonical128 := append([]byte{0x30, 0x81, 0x80, 0x04, 0x7E}, content128...)
+	content256 := make([]byte, 253)
+	canonical256 := append([]byte{0x30, 0x82, 0x01, 0x00, 0x04, 0x81, 0xFD}, content256...)
+	for _, tc := range []struct {
+		name  string
+		input []byte
+	}{
+		{"empty", []byte{0x30, 0x00}},
+		{"length128", canonical128},
+		{"length256", canonical256},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ber2der(tc.input)
+			if err != nil {
+				t.Fatalf("ber2der failed: %v", err)
+			}
+			if !bytes.Equal(got, tc.input) {
+				t.Fatalf("ber2der changed canonical input")
+			}
+			if len(got) > 0 && &got[0] != &tc.input[0] {
+				t.Fatal("ber2der re-encoded canonical DER instead of returning input")
+			}
+		})
+	}
+
+	// Non-minimal definite length encodings at any level must be normalized,
+	// both for primitives and for constructed elements.
+	for _, tc := range []struct {
+		name     string
+		input    []byte
+		expected []byte
+	}{
+		{"primitive", []byte{0x04, 0x81, 0x01, 0xAA}, []byte{0x04, 0x01, 0xAA}},
+		{"structured", []byte{0x30, 0x81, 0x03, 0x02, 0x01, 0x01}, []byte{0x30, 0x03, 0x02, 0x01, 0x01}},
+		{"child", []byte{0x30, 0x04, 0x02, 0x81, 0x01, 0x01}, []byte{0x30, 0x03, 0x02, 0x01, 0x01}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ber2der(tc.input)
+			if err != nil {
+				t.Fatalf("ber2der failed: %v", err)
+			}
+			if !bytes.Equal(got, tc.expected) {
+				t.Fatalf("ber2der(% X) = % X, want % X", tc.input, got, tc.expected)
+			}
+		})
 	}
 }
 

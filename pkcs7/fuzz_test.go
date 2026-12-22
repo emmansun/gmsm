@@ -27,6 +27,11 @@ func FuzzBER2DER(f *testing.F) {
 		{0x30, 0x80, 0x02, 0x01, 0x01, 0x00, 0x00}, // indefinite-length SEQUENCE
 		// Nested structures (recursive parse path)
 		{0x30, 0x06, 0x30, 0x04, 0x30, 0x02, 0x05, 0x00},
+		// Nesting depth boundary seeds
+		nestedIndefiniteBER(maxBERNestingDepth),
+		nestedIndefiniteBER(maxBERNestingDepth + 1),
+		nestedDefiniteBER(maxBERNestingDepth),
+		nestedDefiniteBER(maxBERNestingDepth + 1),
 	}
 	for _, s := range seeds {
 		f.Add(s)

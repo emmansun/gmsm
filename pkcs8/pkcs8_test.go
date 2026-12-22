@@ -8,6 +8,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/emmansun/gmsm/pkcs"
@@ -618,8 +621,8 @@ func TestMarshalPrivateKey(t *testing.T) {
 		}
 
 		_, err = pkcs8.ParseSM9SignPrivateKey(der, tt.password)
-		if err == nil {
-			t.Fatalf("%d: ParseSM9SignPrivateKey should return error", i)
+		if !errors.Is(err, pkcs8.ErrUnexpectedKeyType) {
+			t.Fatalf("%d: ParseSM9SignPrivateKey returned %v, want %v", i, err, pkcs8.ErrUnexpectedKeyType)
 		}
 
 		if !sm9SignMasterPrivateKey.Equal(decodedSM9SignMasterPrivateKey) {
@@ -639,8 +642,8 @@ func TestMarshalPrivateKey(t *testing.T) {
 			t.Fatalf("%d: ParseSM9SignPrivateKey returned: %s", i, err)
 		}
 		_, err = pkcs8.ParseSM9SignMasterPrivateKey(der, tt.password)
-		if err == nil {
-			t.Fatalf("%d: ParseSM9SignMasterPrivateKey should return error", i)
+		if !errors.Is(err, pkcs8.ErrUnexpectedKeyType) {
+			t.Fatalf("%d: ParseSM9SignMasterPrivateKey returned %v, want %v", i, err, pkcs8.ErrUnexpectedKeyType)
 		}
 		if !sm9SignPrivateKey.Equal(decodedSM9SignPrivateKey) {
 			t.Fatalf("%d: Decoded key does not match original key", i)
@@ -660,8 +663,8 @@ func TestMarshalPrivateKey(t *testing.T) {
 			t.Fatalf("%d: ParseSM9EncryptMasterPrivateKey returned: %s", i, err)
 		}
 		_, err = pkcs8.ParseSM9EncryptPrivateKey(der, tt.password)
-		if err == nil {
-			t.Fatalf("%d: ParseSM9EncryptPrivateKey should return error", i)
+		if !errors.Is(err, pkcs8.ErrUnexpectedKeyType) {
+			t.Fatalf("%d: ParseSM9EncryptPrivateKey returned %v, want %v", i, err, pkcs8.ErrUnexpectedKeyType)
 		}
 		if !sm9EncMasterPrivateKey.Equal(decodedSM9EncMasterPrivateKey) {
 			t.Fatalf("%d: Decoded key does not match original key", i)
@@ -680,8 +683,8 @@ func TestMarshalPrivateKey(t *testing.T) {
 			t.Fatalf("%d: ParseSM9EncryptPrivateKey returned: %s", i, err)
 		}
 		_, err = pkcs8.ParseSM9EncryptMasterPrivateKey(der, tt.password)
-		if err == nil {
-			t.Fatalf("%d: ParseSM9EncryptMasterPrivateKey should return error", i)
+		if !errors.Is(err, pkcs8.ErrUnexpectedKeyType) {
+			t.Fatalf("%d: ParseSM9EncryptMasterPrivateKey returned %v, want %v", i, err, pkcs8.ErrUnexpectedKeyType)
 		}
 		if !sm9EncPrivateKey.Equal(decodedSM9EncPrivateKey) {
 			t.Fatalf("%d: Decoded key does not match original key", i)
@@ -728,12 +731,12 @@ type encryptedPrivateKeyInfo struct {
 func TestParseInvalidPrivateKey(t *testing.T) {
 	// test parse pem directly
 	_, err := pkcs8.ParsePKCS8PrivateKeyECDSA([]byte(encryptedEC256aes), []byte("password"))
-	if err == nil || err.Error() != "pkcs8: this method just supports DER-encoded key" {
-		t.Errorf("should be error: pkcs8: this method just supports DER-encoded key")
+	if !errors.Is(err, pkcs8.ErrPEMNotSupported) {
+		t.Errorf("should be error: %v, got %v", pkcs8.ErrPEMNotSupported, err)
 	}
 	_, err = pkcs8.ParsePKCS8PrivateKeyECDSA(nil, []byte("password"))
-	if err == nil || err.Error() != "pkcs8: only PKCS #5 v2.0 supported" {
-		t.Errorf("should be error: pkcs8: only PKCS #5 v2.0 supported")
+	if !errors.Is(err, pkcs8.ErrInvalidEncryptedPrivateKey) {
+		t.Errorf("should be error: %v, got %v", pkcs8.ErrInvalidEncryptedPrivateKey, err)
 	}
 
 	var privKey encryptedPrivateKeyInfo
@@ -743,8 +746,8 @@ func TestParseInvalidPrivateKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = pkcs8.ParsePKCS8PrivateKeyECDSA(data, []byte("password"))
-	if err == nil || err.Error() != "pkcs8: only part of PBES1/PBES2 supported" {
-		t.Errorf("should be error: only part of PBES1/PBES2 supported")
+	if !errors.Is(err, pkcs8.ErrUnsupportedPBES) {
+		t.Errorf("should be error: %v, got %v", pkcs8.ErrUnsupportedPBES, err)
 	}
 
 	privKey.EncryptionAlgorithm.Algorithm = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 13}
@@ -753,8 +756,8 @@ func TestParseInvalidPrivateKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = pkcs8.ParsePKCS8PrivateKeyECDSA(data, []byte("password"))
-	if err == nil || err.Error() != "pkcs8: invalid PBES2 parameters" {
-		t.Errorf("should be error: pkcs8: invalid PBES2 parameters")
+	if !errors.Is(err, pkcs8.ErrInvalidPBES2Parameters) {
+		t.Errorf("should be error: %v, got %v", pkcs8.ErrInvalidPBES2Parameters, err)
 	}
 }
 
@@ -861,5 +864,118 @@ func TestParsePKCS8PrivateKeyWithMalformedParameters(t *testing.T) {
 	}
 	if _, err := pkcs8.ParsePKCS8PrivateKey(badKey, password); err != pkcs.ErrPBEDecryption {
 		t.Errorf("expected %v, got %v", pkcs.ErrPBEDecryption, err)
+	}
+}
+
+func TestParsePKCS8PrivateKeyRejectsExcessiveKDFCost(t *testing.T) {
+	password := []byte("password")
+	key, err := sm2.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := pkcs8.MarshalPrivateKey(key, password, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var epki struct {
+		EncryptionAlgorithm pkix.AlgorithmIdentifier
+		EncryptedData       []byte
+	}
+	if _, err := asn1.Unmarshal(der, &epki); err != nil {
+		t.Fatal(err)
+	}
+	var pbes2Params struct {
+		KeyDerivationFunc pkix.AlgorithmIdentifier
+		EncryptionScheme  pkix.AlgorithmIdentifier
+	}
+	if _, err := asn1.Unmarshal(epki.EncryptionAlgorithm.Parameters.FullBytes, &pbes2Params); err != nil {
+		t.Fatal(err)
+	}
+
+	kdfParams, err := asn1.Marshal(struct {
+		Salt           []byte
+		IterationCount int
+	}{
+		Salt:           []byte("saltsalt"),
+		IterationCount: pkcs.DefaultMaxKDFIterations + 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pbes2Params.KeyDerivationFunc = pkix.AlgorithmIdentifier{
+		Algorithm:  asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 12}, // PBKDF2
+		Parameters: asn1.RawValue{FullBytes: kdfParams},
+	}
+	marshalledParams, err := asn1.Marshal(pbes2Params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	epki.EncryptionAlgorithm.Parameters = asn1.RawValue{FullBytes: marshalledParams}
+	badKey, err := asn1.Marshal(epki)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pkcs8.ParsePKCS8PrivateKey(badKey, password); !errors.Is(err, pkcs.ErrKDFParametersOutOfRange) {
+		t.Errorf("expected %v, got %v", pkcs.ErrKDFParametersOutOfRange, err)
+	}
+}
+
+func TestParsePKCS8PrivateKeyRejectsTrailingData(t *testing.T) {
+	password := []byte("password")
+	key, err := sm2.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := pkcs8.MarshalPrivateKey(key, password, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailing := append(append([]byte(nil), der...), 0x05, 0x00)
+
+	if _, err := pkcs8.ParsePKCS8PrivateKey(trailing, password); !errors.Is(err, pkcs8.ErrTrailingData) {
+		t.Errorf("ParsePKCS8PrivateKey: expected %v, got %v", pkcs8.ErrTrailingData, err)
+	}
+	if _, _, err := pkcs8.ParsePrivateKey(trailing, password); !errors.Is(err, pkcs8.ErrTrailingData) {
+		t.Errorf("ParsePrivateKey: expected %v, got %v", pkcs8.ErrTrailingData, err)
+	}
+}
+
+func TestTooManyPasswordArguments(t *testing.T) {
+	password := []byte("password")
+	key, err := sm2.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := pkcs8.MarshalPrivateKey(key, password, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pkcs8.ParsePKCS8PrivateKey(der, password, password); !errors.Is(err, pkcs8.ErrTooManyPasswords) {
+		t.Errorf("ParsePKCS8PrivateKey: expected %v, got %v", pkcs8.ErrTooManyPasswords, err)
+	}
+	if _, err := pkcs8.ParsePKCS8PrivateKeySM2(der, password, password); !errors.Is(err, pkcs8.ErrTooManyPasswords) {
+		t.Errorf("ParsePKCS8PrivateKeySM2: expected %v, got %v", pkcs8.ErrTooManyPasswords, err)
+	}
+	if _, err := pkcs8.ConvertPrivateKeyToPKCS8(key, password, password); !errors.Is(err, pkcs8.ErrTooManyPasswords) {
+		t.Errorf("ConvertPrivateKeyToPKCS8: expected %v, got %v", pkcs8.ErrTooManyPasswords, err)
+	}
+}
+
+type nilAlgorithmEncrypter struct{}
+
+func (nilAlgorithmEncrypter) Encrypt(io.Reader, []byte, []byte) (*pkix.AlgorithmIdentifier, []byte, error) {
+	return nil, []byte("ciphertext"), nil
+}
+
+func TestMarshalPrivateKeyRejectsNilAlgorithm(t *testing.T) {
+	key, err := sm2.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pkcs8.MarshalPrivateKey(key, []byte("password"), nilAlgorithmEncrypter{})
+	if err == nil || !strings.Contains(err.Error(), "nil algorithm identifier") {
+		t.Errorf("expected nil algorithm identifier error, got %v", err)
 	}
 }
