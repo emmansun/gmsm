@@ -288,12 +288,14 @@ func getOIDForEncryptionAlgorithm(pkey any, OIDDigestAlg asn1.ObjectIdentifier) 
 
 }
 
-// Parse decodes a DER encoded PKCS7 package and assign the default session to the PKCS7 object
+// Parse decodes a DER encoded PKCS7 package and assign the default session to the PKCS7 object.
+// The returned PKCS7 may reference data directly; callers must not modify data after Parse returns.
 func Parse(data []byte) (p7 *PKCS7, err error) {
 	return ParseWithSession(DefaultSession{}, data)
 }
 
-// ParseWithSession decodes a DER encoded PKCS7 package and assign the session to the PKCS7 object
+// ParseWithSession decodes a DER encoded PKCS7 package and assign the session to the PKCS7 object.
+// The returned PKCS7 may reference data directly; callers must not modify data after ParseWithSession returns.
 func ParseWithSession(session Session, data []byte) (p7 *PKCS7, err error) {
 	if len(data) == 0 {
 		return nil, errors.New("pkcs7: input data is empty")

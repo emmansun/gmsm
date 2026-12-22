@@ -208,6 +208,72 @@ func TestBer2Der_LengthOverflow(t *testing.T) {
 	}
 }
 
+func TestBer2Der_CanonicalFastPath(t *testing.T) {
+	t.Parallel()
+
+	// Canonical DER is returned without re-encoding, sharing the input bytes.
+	der := []byte{0x30, 0x03, 0x02, 0x01, 0x01}
+	got, err := ber2der(der)
+	if err != nil {
+		t.Fatalf("ber2der failed: %v", err)
+	}
+	if !bytes.Equal(got, der) {
+		t.Fatalf("ber2der changed canonical input: % X", got)
+	}
+	if &got[0] != &der[0] {
+		t.Fatal("ber2der re-encoded canonical DER instead of returning input")
+	}
+
+	// Empty constructed element and minimal long-form lengths are canonical.
+	content128 := make([]byte, 126)
+	canonical128 := append([]byte{0x30, 0x81, 0x80, 0x04, 0x7E}, content128...)
+	content256 := make([]byte, 253)
+	canonical256 := append([]byte{0x30, 0x82, 0x01, 0x00, 0x04, 0x81, 0xFD}, content256...)
+	for _, tc := range []struct {
+		name  string
+		input []byte
+	}{
+		{"empty", []byte{0x30, 0x00}},
+		{"length128", canonical128},
+		{"length256", canonical256},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ber2der(tc.input)
+			if err != nil {
+				t.Fatalf("ber2der failed: %v", err)
+			}
+			if !bytes.Equal(got, tc.input) {
+				t.Fatalf("ber2der changed canonical input")
+			}
+			if len(got) > 0 && &got[0] != &tc.input[0] {
+				t.Fatal("ber2der re-encoded canonical DER instead of returning input")
+			}
+		})
+	}
+
+	// Non-minimal definite length encodings at any level must be normalized,
+	// both for primitives and for constructed elements.
+	for _, tc := range []struct {
+		name     string
+		input    []byte
+		expected []byte
+	}{
+		{"primitive", []byte{0x04, 0x81, 0x01, 0xAA}, []byte{0x04, 0x01, 0xAA}},
+		{"structured", []byte{0x30, 0x81, 0x03, 0x02, 0x01, 0x01}, []byte{0x30, 0x03, 0x02, 0x01, 0x01}},
+		{"child", []byte{0x30, 0x04, 0x02, 0x81, 0x01, 0x01}, []byte{0x30, 0x03, 0x02, 0x01, 0x01}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ber2der(tc.input)
+			if err != nil {
+				t.Fatalf("ber2der failed: %v", err)
+			}
+			if !bytes.Equal(got, tc.expected) {
+				t.Fatalf("ber2der(% X) = % X, want % X", tc.input, got, tc.expected)
+			}
+		})
+	}
+}
+
 func TestVerifyIndefiniteLengthBer(t *testing.T) {
 	t.Parallel()
 	decoded := mustDecodePEM([]byte(testPKCS7))
