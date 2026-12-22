@@ -45,6 +45,66 @@ func TestG2Marshal(t *testing.T) {
 	}
 }
 
+func TestG2UnmarshalRejectsNonSubgroupPoint(t *testing.T) {
+	// Point of order 13 on the twist curve, outside the prime-order subgroup G2.
+	const (
+		order13PointHex = "79bb36adb803d88be606ff3b88d7c4036f95bae7931969f3f0f56e0c04f380ea" +
+			"1257c42d5136edd906f880eb6566f905dafca6e88b9fe1c3201aa5813a3ccd20" +
+			"7f5ea7f03e988993eae50e1626542518bda8384e67ed5a7963a3f2a27ab2448e" +
+			"943824cc2bbe3fc9809c8e719008f6ec13465c4661affdb70607b25b832e5a5b"
+		order13CompressedHex = "0379bb36adb803d88be606ff3b88d7c4036f95bae7931969f3f0f56e0c04f380ea" +
+			"1257c42d5136edd906f880eb6566f905dafca6e88b9fe1c3201aa5813a3ccd20"
+	)
+
+	raw, err := hex.DecodeString(order13PointHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Independently validate the fixture without going through Unmarshal.
+	const numBytes = 256 / 8
+	p := &twistPoint{}
+	for i, coord := range []*gfP{&p.x.x, &p.x.y, &p.y.x, &p.y.y} {
+		if err := coord.Unmarshal(raw[i*numBytes:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	montEncode(&p.x.x, &p.x.x)
+	montEncode(&p.x.y, &p.x.y)
+	montEncode(&p.y.x, &p.y.x)
+	montEncode(&p.y.y, &p.y.y)
+	p.z.SetOne()
+	p.t.SetOne()
+	if !p.IsOnCurve() {
+		t.Fatal("test point is not on curve")
+	}
+	if !naiveTwistPointMul(p, big.NewInt(13)).IsInfinity() {
+		t.Fatal("test point does not have order 13")
+	}
+	if naiveTwistPointMul(p, Order).IsInfinity() {
+		t.Fatal("test point is unexpectedly in prime-order subgroup")
+	}
+
+	if _, err := new(G2).Unmarshal(raw); err == nil {
+		t.Fatal("Unmarshal accepted an order-13 point")
+	}
+	compressed, err := hex.DecodeString(order13CompressedHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := new(G2).UnmarshalCompressed(compressed); err == nil {
+		t.Fatal("UnmarshalCompressed accepted an order-13 point")
+	}
+
+	// Sanity check that valid G2 encodings are still accepted.
+	if _, err := new(G2).Unmarshal(Gen2.Marshal()); err != nil {
+		t.Fatalf("Unmarshal rejected generator: %v", err)
+	}
+	if _, err := new(G2).UnmarshalCompressed(Gen2.MarshalCompressed()); err != nil {
+		t.Fatalf("UnmarshalCompressed rejected generator: %v", err)
+	}
+}
+
 func Test_G2MarshalCompressed(t *testing.T) {
 	e, e2 := &G2{}, &G2{}
 	ret := e.MarshalCompressed()

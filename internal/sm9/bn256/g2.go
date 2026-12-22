@@ -272,6 +272,9 @@ func (e *G2) UnmarshalCompressed(data []byte) ([]byte, error) {
 		if !e.p.IsOnCurve() {
 			return nil, errors.New("sm9.G2: malformed point")
 		}
+		if !e.isInSubgroup() {
+			return nil, errors.New("sm9.G2: point not in prime-order subgroup")
+		}
 	}
 	return data[1+2*numBytes:], nil
 }
@@ -343,8 +346,24 @@ func (e *G2) Unmarshal(m []byte) ([]byte, error) {
 		if !e.p.IsOnCurve() {
 			return nil, errors.New("sm9.G2: malformed point")
 		}
+		if !e.isInSubgroup() {
+			return nil, errors.New("sm9.G2: point not in prime-order subgroup")
+		}
 	}
 	return m[4*numBytes:], nil
+}
+
+// isInSubgroup reports whether e lies in the prime-order subgroup G2, i.e.
+// whether [Order]e is the point at infinity.
+func (e *G2) isInSubgroup() bool {
+	if e.p == nil || e.p.IsInfinity() {
+		return true
+	}
+	check := new(G2)
+	if _, err := check.ScalarMult(e, OrderBytes); err != nil {
+		return false
+	}
+	return check.IsInfinity()
 }
 
 // Equal compare e and other
