@@ -179,3 +179,29 @@ func TestGetCiphertextRejectsMalformedConstructedContent(t *testing.T) {
 		t.Errorf("got %q, want %q", got, "hello world")
 	}
 }
+
+func TestDecryptRejectsMalformedConstructedContent(t *testing.T) {
+	key := make([]byte, 32)
+	der, err := EncryptUsingPSK(pkcs.AES256CBC, []byte("This is a test"), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p7, err := Parse(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, ok := p7.raw.(encryptedData)
+	if !ok {
+		t.Fatal("expected encrypted data")
+	}
+	tampered := ed
+	tampered.EncryptedContentInfo.EncryptedContent = asn1.RawValue{
+		Tag:        0,
+		Class:      asn1.ClassContextSpecific,
+		IsCompound: true,
+		Bytes:      []byte{0x04, 0x05, 0x00},
+	}
+	if _, err := (&PKCS7{raw: tampered}).DecryptUsingPSK(key); err == nil {
+		t.Fatal("DecryptUsingPSK accepted malformed constructed content")
+	}
+}

@@ -514,6 +514,15 @@ func TestUnmarshalBinary_ValidateBucketState(t *testing.T) {
 		}
 	})
 
+	t.Run("state index with no saved states", func(t *testing.T) {
+		data := newBucketState(t, 0)
+		data = data[:minMarshaledSize]
+		_, err := UnmarshalCipher(data)
+		if err == nil || err.Error() != "zuc: invalid eea state index" {
+			t.Errorf("expected invalid eea state index error, got %v", err)
+		}
+	})
+
 	t.Run("reuse receiver clears stale states", func(t *testing.T) {
 		receiver := NewEmptyCipher()
 		if err := receiver.UnmarshalBinary(newBucketState(t, 1000)); err != nil {
@@ -534,6 +543,26 @@ func TestUnmarshalBinary_ValidateBucketState(t *testing.T) {
 			t.Errorf("states len = %d, want 1", len(receiver.states))
 		}
 	})
+}
+
+func TestEEAResetBounds(t *testing.T) {
+	var empty eea
+	empty.reset(128)
+	if len(empty.states) != 0 || empty.used != 0 {
+		t.Fatalf("reset on empty cipher changed state: states=%d used=%d", len(empty.states), empty.used)
+	}
+
+	key := bytes.Repeat([]byte{0x11}, 16)
+	iv := bytes.Repeat([]byte{0x22}, 16)
+	c, err := NewCipherWithBucketSize(key, iv, 128)
+	if err != nil {
+		t.Fatalf("NewCipherWithBucketSize failed: %v", err)
+	}
+	// Offset beyond the last saved bucket is clamped to the last state.
+	c.reset(128)
+	if c.stateIndex != 0 || c.used != 0 {
+		t.Fatalf("stateIndex=%d used=%d, want 0 and 0", c.stateIndex, c.used)
+	}
 }
 
 func benchmarkStream(b *testing.B, buf []byte) {

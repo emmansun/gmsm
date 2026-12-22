@@ -32,8 +32,6 @@ const (
 	magic            = "zuceea"
 	stateSize        = (16 + 6) * 4 // zucState32 size in bytes
 	minMarshaledSize = len(magic) + stateSize + 8 + 4*3
-
-	maxInt = int(^uint(0) >> 1)
 )
 
 // NewEmptyCipher creates and returns a new empty ZUC-EEA cipher instance.
@@ -163,11 +161,11 @@ func (e *eea) UnmarshalBinary(b []byte) error {
 	b, tmpUint32 = consumeUint32(b)
 	e.stateIndex = int(tmpUint32)
 	b, tmpUint32 = consumeUint32(b)
-	if uint64(tmpUint32) > uint64(maxInt) {
-		return errors.New("zuc: invalid eea bucket size")
-	}
 	e.bucketSize = int(tmpUint32)
 	e.bucketSizeU64 = uint64(e.bucketSize)
+	if e.bucketSize < 0 || e.bucketSize%RoundBytes != 0 {
+		return errors.New("zuc: invalid eea bucket size")
+	}
 	if e.xLen < 0 || e.xLen > RoundBytes {
 		return errors.New("zuc: invalid eea remaining bytes length")
 	}
@@ -200,9 +198,6 @@ func (e *eea) UnmarshalBinary(b []byte) error {
 			return errors.New("zuc: invalid eea states")
 		}
 		return nil
-	}
-	if e.bucketSize%RoundBytes != 0 {
-		return errors.New("zuc: invalid eea bucket size")
 	}
 	// reset() indexes states[offset/bucketSize] for offset < used, so every
 	// bucket below used must have a saved state. This also guarantees

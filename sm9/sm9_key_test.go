@@ -12,6 +12,43 @@ import (
 	cryptobyte_asn1 "golang.org/x/crypto/cryptobyte/asn1"
 )
 
+func TestMarshalASN1InvalidKeys(t *testing.T) {
+	var (
+		signMasterPrivate    SignMasterPrivateKey
+		signMasterPublic     SignMasterPublicKey
+		signPrivate          SignPrivateKey
+		encryptMasterPrivate EncryptMasterPrivateKey
+		encryptMasterPublic  EncryptMasterPublicKey
+		encryptPrivate       EncryptPrivateKey
+	)
+	tests := []struct {
+		name    string
+		marshal func() ([]byte, error)
+	}{
+		{"sign master private", signMasterPrivate.MarshalASN1},
+		{"sign master public", signMasterPublic.MarshalASN1},
+		{"sign master public compressed", signMasterPublic.MarshalCompressedASN1},
+		{"sign private", signPrivate.MarshalASN1},
+		{"sign private compressed", signPrivate.MarshalCompressedASN1},
+		{"encrypt master private", encryptMasterPrivate.MarshalASN1},
+		{"encrypt master public", encryptMasterPublic.MarshalASN1},
+		{"encrypt master public compressed", encryptMasterPublic.MarshalCompressedASN1},
+		{"encrypt private", encryptPrivate.MarshalASN1},
+		{"encrypt private compressed", encryptPrivate.MarshalCompressedASN1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			der, err := tt.marshal()
+			if err == nil {
+				t.Fatal("expected error for invalid key")
+			}
+			if der != nil {
+				t.Errorf("der = %x, want nil", der)
+			}
+		})
+	}
+}
+
 func TestSignMasterPrivateKeyMarshalASN1(t *testing.T) {
 	masterKey, err := GenerateSignMasterKey(rand.Reader)
 	if err != nil {
