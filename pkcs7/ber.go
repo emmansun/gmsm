@@ -5,6 +5,14 @@ import (
 	"errors"
 )
 
+// maxBERNestingDepth bounds the constructed-element nesting accepted by
+// readObject: at most this many constructed elements may enclose a
+// primitive value. Real CMS structures are shallow, and the limit keeps
+// attacker-controlled recursion and per-level re-encoding bounded.
+const maxBERNestingDepth = 64
+
+var errBERNestingDepth = errors.New("ber2der: BER nesting depth exceeds limit")
+
 type asn1Object interface {
 	EncodeTo(writer *bytes.Buffer) error
 }
@@ -52,7 +60,7 @@ func ber2der(ber []byte) ([]byte, error) {
 	}
 	out := new(bytes.Buffer)
 
-	obj, offset, err := readObject(ber, 0)
+	obj, offset, err := readObject(ber, 0, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +132,10 @@ func encodeLength(out *bytes.Buffer, length int) (err error) {
 	return
 }
 
-func readObject(ber []byte, offset int) (asn1Object, int, error) {
+func readObject(ber []byte, offset, depth int) (asn1Object, int, error) {
+	if depth > maxBERNestingDepth {
+		return nil, 0, errBERNestingDepth
+	}
 	berLen := len(ber)
 	if offset >= berLen {
 		return nil, 0, errors.New("ber2der: offset is after end of ber data")
@@ -206,10 +217,12 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 		return nil, 0, errors.New("ber2der: invalid negative value found in BER tag length")
 	}
 	//fmt.Printf("--> length        : %d\n", length)
-	contentEnd := offset + length
-	if contentEnd > len(ber) {
+	// Check the remaining length before adding so offset+length cannot
+	// overflow on 32-bit platforms where length may be up to 0x7FFFFFFF.
+	if length > berLen-offset {
 		return nil, 0, errors.New("ber2der: BER tag length is more than available data")
 	}
+	contentEnd := offset + length
 	debugprint("--> content start : %d\n", offset)
 	debugprint("--> content end   : %d\n", contentEnd)
 	debugprint("--> content       : % X\n", ber[offset:contentEnd])
@@ -244,7 +257,7 @@ func readObject(ber []byte, offset int) (asn1Object, int, error) {
 			}
 			var subObj asn1Object
 			var err error
-			subObj, offset, err = readObject(ber, offset)
+			subObj, offset, err = readObject(ber, offset, depth+1)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -269,7 +282,7 @@ func isIndefiniteTermination(ber []byte, offset int) (bool, error) {
 		return false, errors.New("ber2der: Invalid BER format")
 	}
 
-	return bytes.Index(ber[offset:], []byte{0x0, 0x0}) == 0, nil
+	return ber[offset] == 0x0 && ber[offset+1] == 0x0, nil
 }
 
 func debugprint(format string, a ...any) {

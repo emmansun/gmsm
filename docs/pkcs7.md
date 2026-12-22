@@ -1,6 +1,10 @@
 # PKCS7应用指南
 本项目实现 PKCS#7/加密消息语法的子集（[RFC2315](https://www.rfc-editor.org/rfc/rfc2315.html)、[RFC5652](https://www.rfc-editor.org/rfc/rfc5652.html)），以及相应国密支持《GB/T 35275-2017 信息安全技术 SM2密码算法加密签名消息语法规范》。这是 [mozilla-services/pkcs7](https://github.com/mozilla-services/pkcs7) 的一个分支，目前[mozilla-services/pkcs7](https://github.com/mozilla-services/pkcs7)已经是弃用状态，代码仓库也已经进入存档、只读状态。
 
+## BER 解析限制
+
+```Parse```在解析前会将BER输入转换为DER。为防御恶意构造的深度嵌套输入导致的CPU耗尽和栈溢出，解析器限制构造类型元素的嵌套深度最多为64层；超过限制的输入会返回错误（```ber2der: BER nesting depth exceeds limit```）。正常的CMS/PKCS#7结构嵌套层级很浅，不受该限制影响。
+
 ## 支持的功能
 ### 数字信封数据（Enveloped Data）
 数字信封数据，使用对称加密算法加密数据，使用非对称加密加密数据密钥。支持的对称加密算法(以及模式)有
