@@ -266,6 +266,15 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "Baymax-Fools",
+      "name": "Baymax",
+      "avatar_url": "https://avatars.githubusercontent.com/u/192706425?v=4",
+      "profile": "https://baymax-fools.github.io/",
+      "contributions": [
+        "security"
+      ]
     }
   ],
   "commitType": "docs",
