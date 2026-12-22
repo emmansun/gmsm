@@ -2,6 +2,8 @@ package pkcs8_test
 
 import (
 	"testing"
+
+	"github.com/emmansun/gmsm/pkcs"
 )
 
 // From https://tools.ietf.org/html/rfc7914
@@ -15,6 +17,26 @@ iBGY/Dls7B1TsWeGObE0sS1MXEpuREuloZjcsNVcNXWPlLdZtkSH6uwWzR0PyG/Z
 `
 
 func TestParseFFCscryptPrivateKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 1 GiB scrypt test vector in short mode")
+	}
+	// The RFC 7914 vector uses N=2^20, r=8, p=1, which needs 1 GiB of scrypt
+	// memory and therefore exceeds the default memory limit. Its work factor
+	// N*r*p is exactly 2^23.
+	original := pkcs.GetKDFLimits()
+	t.Cleanup(func() {
+		if err := pkcs.SetKDFLimits(original); err != nil {
+			t.Errorf("failed to restore KDF limits: %v", err)
+		}
+	})
+	if err := pkcs.SetKDFLimits(pkcs.KDFLimits{
+		MaxIterations:   original.MaxIterations,
+		MaxScryptMemory: (1 << 30) + (1 << 20),
+		MaxScryptWork:   1 << 23,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	keyList := []testPrivateKey{
 		{
 			name:      "encryptedRFCscrypt",

@@ -62,6 +62,8 @@ func (h Hash) New() hash.Hash {
 
 var (
 	ErrPBEDecryption = errors.New("pbes: decryption error, please verify the password and try again")
+	// errInvalidKDFParameters is returned when the KDF parameters cannot be decoded or have trailing data.
+	errInvalidKDFParameters = errors.New("pbes: invalid KDF parameters")
 )
 
 // PBES2Params contains algorithm identifiers and related parameters for PBKDF2 key derivation function.
@@ -160,14 +162,16 @@ func (pbes2Params *PBES2Params) parseKeyDerivationFunc() (KDFParameters, error) 
 		return nil, fmt.Errorf("pbes: unsupported KDF (OID: %s)", oid)
 	}
 	params := newParams()
-	_, err := asn1.Unmarshal(pbes2Params.KeyDerivationFunc.Parameters.FullBytes, params)
-	if err != nil {
-		return nil, errors.New("pbes: invalid KDF parameters")
+	rest, err := asn1.Unmarshal(pbes2Params.KeyDerivationFunc.Parameters.FullBytes, params)
+	if err != nil || len(rest) != 0 {
+		return nil, errInvalidKDFParameters
 	}
 	return params, nil
 }
 
 // Decrypt decrypts the given ciphertext using the given password and the options specified.
+// It returns ErrKDFParametersOutOfRange if the decoded KDF parameters are invalid
+// or exceed the limits returned by GetKDFLimits.
 func (pbes2Params *PBES2Params) Decrypt(password, ciphertext []byte) ([]byte, KDFParameters, error) {
 	cipher, err := GetCipher(pbes2Params.EncryptionScheme)
 	if err != nil {
