@@ -40,7 +40,7 @@ Go语言实现的工作模式，主要有三类：
 有些分组密码算法的工作模式（譬如实现了```cipher.BlockMode```接口的模式）的输入要求是其长度必须是分组大小的整数倍。《GB/T 17964-2021 信息安全技术 分组密码算法的工作模式》附录C中列出了以下几种填充模式：
 * 填充方式 1，对应本软件库的```padding.NewPKCS7Padding```
 * 填充方式 2，对应本软件库的```padding.NewISO9797M2Padding```
-* 填充方式 3，目前没有实现，它对应ISO/IEC_9797-1 padding method 3
+* 填充方式 3，对应本软件库的```padding.NewISO9797M3Padding```（当前实现仅支持 16 字节分组，即 SM4/AES 的 128 位分组，对应 ISO/IEC 9797-1 padding method 3）
 
 本软件库也实现了ANSI X9.23标准中定义的填充方式```padding.NewANSIX923Padding```，**用的最广的还是填充方式 1：PKCS7填充**。
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/cipher"
 	"encoding"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
 
@@ -423,6 +424,144 @@ func TestUnmarshalBinary_InvalidRemainingBytes(t *testing.T) {
 	err = c2.UnmarshalBinary(truncated)
 	if err == nil || err.Error() != "zuc: invalid eea remaining bytes" {
 		t.Errorf("expected error 'zuc: invalid eea remaining bytes', got %v", err)
+	}
+}
+
+func TestUnmarshalBinary_ValidateBucketState(t *testing.T) {
+	key := bytes.Repeat([]byte{0x11}, 16)
+	iv := bytes.Repeat([]byte{0x22}, 16)
+	newBucketState := func(t *testing.T, streamLen int) []byte {
+		t.Helper()
+		c, err := NewCipherWithBucketSize(key, iv, 128)
+		if err != nil {
+			t.Fatalf("NewCipherWithBucketSize failed: %v", err)
+		}
+		if streamLen > 0 {
+			buf := make([]byte, streamLen)
+			c.XORKeyStream(buf, buf)
+		}
+		data, err := c.MarshalBinary()
+		if err != nil {
+			t.Fatalf("MarshalBinary failed: %v", err)
+		}
+		return data
+	}
+	usedOffset := len(magic) + stateSize + 4
+	stateIndexOffset := usedOffset + 8
+	bucketSizeOffset := stateIndexOffset + 4
+
+	t.Run("valid round trip with bucket", func(t *testing.T) {
+		data := newBucketState(t, 1000)
+		c2, err := UnmarshalCipher(data)
+		if err != nil {
+			t.Fatalf("UnmarshalCipher failed: %v", err)
+		}
+		data2, err := c2.MarshalBinary()
+		if err != nil {
+			t.Fatalf("MarshalBinary failed: %v", err)
+		}
+		if !bytes.Equal(data, data2) {
+			t.Errorf("MarshalBinary output mismatch after round-trip")
+		}
+
+		src := make([]byte, RoundBytes)
+		dst := make([]byte, len(src))
+		expected := make([]byte, len(src))
+		c2.XORKeyStreamAt(dst, src, 128)
+		c3, err := NewCipherWithBucketSize(key, iv, 128)
+		if err != nil {
+			t.Fatalf("NewCipherWithBucketSize failed: %v", err)
+		}
+		c3.XORKeyStreamAt(expected, src, 128)
+		if !bytes.Equal(dst, expected) {
+			t.Errorf("XORKeyStreamAt mismatch after unmarshal")
+		}
+	})
+
+	t.Run("unaligned bucket size", func(t *testing.T) {
+		data := newBucketState(t, 0)
+		binary.BigEndian.PutUint32(data[bucketSizeOffset:], 100)
+		_, err := UnmarshalCipher(data)
+		if err == nil || err.Error() != "zuc: invalid eea bucket size" {
+			t.Errorf("expected invalid eea bucket size error, got %v", err)
+		}
+	})
+
+	t.Run("used exceeds saved states", func(t *testing.T) {
+		data := newBucketState(t, 100)
+		binary.BigEndian.PutUint64(data[usedOffset:], 1000)
+		_, err := UnmarshalCipher(data)
+		if err == nil || err.Error() != "zuc: invalid eea states count" {
+			t.Errorf("expected invalid eea states count error, got %v", err)
+		}
+	})
+
+	t.Run("state index beyond current bucket", func(t *testing.T) {
+		data := newBucketState(t, 100)
+		binary.BigEndian.PutUint32(data[stateIndexOffset:], 1)
+		_, err := UnmarshalCipher(data)
+		if err == nil || err.Error() != "zuc: invalid eea state index" {
+			t.Errorf("expected invalid eea state index error, got %v", err)
+		}
+	})
+
+	t.Run("zero bucket size with extra states", func(t *testing.T) {
+		data := newBucketState(t, 100)
+		binary.BigEndian.PutUint32(data[bucketSizeOffset:], 0)
+		_, err := UnmarshalCipher(data)
+		if err == nil || err.Error() != "zuc: invalid eea states" {
+			t.Errorf("expected invalid eea states error, got %v", err)
+		}
+	})
+
+	t.Run("state index with no saved states", func(t *testing.T) {
+		data := newBucketState(t, 0)
+		data = data[:minMarshaledSize]
+		_, err := UnmarshalCipher(data)
+		if err == nil || err.Error() != "zuc: invalid eea state index" {
+			t.Errorf("expected invalid eea state index error, got %v", err)
+		}
+	})
+
+	t.Run("reuse receiver clears stale states", func(t *testing.T) {
+		receiver := NewEmptyCipher()
+		if err := receiver.UnmarshalBinary(newBucketState(t, 1000)); err != nil {
+			t.Fatalf("first UnmarshalBinary failed: %v", err)
+		}
+		c, err := NewCipher(key, iv)
+		if err != nil {
+			t.Fatalf("NewCipher failed: %v", err)
+		}
+		data, err := c.MarshalBinary()
+		if err != nil {
+			t.Fatalf("MarshalBinary failed: %v", err)
+		}
+		if err := receiver.UnmarshalBinary(data); err != nil {
+			t.Fatalf("reuse UnmarshalBinary failed: %v", err)
+		}
+		if len(receiver.states) != 1 {
+			t.Errorf("states len = %d, want 1", len(receiver.states))
+		}
+	})
+}
+
+func TestEEAResetBounds(t *testing.T) {
+	var empty eea
+	empty.reset(128)
+	if len(empty.states) != 0 || empty.used != 0 {
+		t.Fatalf("reset on empty cipher changed state: states=%d used=%d", len(empty.states), empty.used)
+	}
+
+	key := bytes.Repeat([]byte{0x11}, 16)
+	iv := bytes.Repeat([]byte{0x22}, 16)
+	c, err := NewCipherWithBucketSize(key, iv, 128)
+	if err != nil {
+		t.Fatalf("NewCipherWithBucketSize failed: %v", err)
+	}
+	// Offset beyond the last saved bucket is clamped to the last state.
+	c.reset(128)
+	if c.stateIndex != 0 || c.used != 0 {
+		t.Fatalf("stateIndex=%d used=%d, want 0 and 0", c.stateIndex, c.used)
 	}
 }
 

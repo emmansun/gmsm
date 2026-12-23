@@ -108,27 +108,26 @@ func (p7 *PKCS7) DecryptUsingPSK(key []byte) ([]byte, error) {
 	return data.EncryptedContentInfo.decrypt(key)
 }
 
-func (eci encryptedContentInfo) getCiphertext() (ciphertext []byte) {
+func (eci encryptedContentInfo) getCiphertext() ([]byte, error) {
 	// EncryptedContent can either be constructed of multple OCTET STRINGs
 	// or _be_ a tagged OCTET STRING
 	if eci.EncryptedContent.IsCompound {
 		// Complex case to concat all of the children OCTET STRINGs
 		var buf bytes.Buffer
 		cypherbytes := eci.EncryptedContent.Bytes
-		for {
+		for len(cypherbytes) > 0 {
 			var part []byte
-			cypherbytes, _ = asn1.Unmarshal(cypherbytes, &part)
-			buf.Write(part)
-			if cypherbytes == nil {
-				break
+			var err error
+			cypherbytes, err = asn1.Unmarshal(cypherbytes, &part)
+			if err != nil {
+				return nil, err
 			}
+			buf.Write(part)
 		}
-		ciphertext = buf.Bytes()
-	} else {
-		// Simple case, the bytes _are_ the cyphertext
-		ciphertext = eci.EncryptedContent.Bytes
+		return buf.Bytes(), nil
 	}
-	return
+	// Simple case, the bytes _are_ the cyphertext
+	return eci.EncryptedContent.Bytes, nil
 }
 
 func (eci encryptedContentInfo) decrypt(key []byte) ([]byte, error) {
@@ -136,5 +135,9 @@ func (eci encryptedContentInfo) decrypt(key []byte) ([]byte, error) {
 	if err != nil {
 		return nil, ErrUnsupportedAlgorithm
 	}
-	return cipher.Decrypt(key, &eci.ContentEncryptionAlgorithm.Parameters, eci.getCiphertext())
+	ciphertext, err := eci.getCiphertext()
+	if err != nil {
+		return nil, err
+	}
+	return cipher.Decrypt(key, &eci.ContentEncryptionAlgorithm.Parameters, ciphertext)
 }

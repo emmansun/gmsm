@@ -163,6 +163,9 @@ func (e *eea) UnmarshalBinary(b []byte) error {
 	b, tmpUint32 = consumeUint32(b)
 	e.bucketSize = int(tmpUint32)
 	e.bucketSizeU64 = uint64(e.bucketSize)
+	if e.bucketSize < 0 || e.bucketSize%RoundBytes != 0 {
+		return errors.New("zuc: invalid eea bucket size")
+	}
 	if e.xLen < 0 || e.xLen > RoundBytes {
 		return errors.New("zuc: invalid eea remaining bytes length")
 	}
@@ -178,13 +181,32 @@ func (e *eea) UnmarshalBinary(b []byte) error {
 		return errors.New("zuc: invalid eea states size")
 	}
 
+	// Reset any previously decoded states so receiver reuse cannot affect the
+	// consistency checks below.
+	e.states = e.states[:0]
 	for range statesCount {
 		var state zucState32
 		b = unmarshalState(b, &state)
 		e.states = append(e.states, state)
 	}
 
-	if e.stateIndex >= len(e.states) {
+	if e.stateIndex < 0 || e.stateIndex >= len(e.states) {
+		return errors.New("zuc: invalid eea state index")
+	}
+	if e.bucketSize == 0 {
+		if len(e.states) != 1 || e.stateIndex != 0 {
+			return errors.New("zuc: invalid eea states")
+		}
+		return nil
+	}
+	// reset() indexes states[offset/bucketSize] for offset < used, so every
+	// bucket below used must have a saved state. This also guarantees
+	// stateIndex is within the available buckets.
+	maxBucket := e.used / e.bucketSizeU64
+	if uint64(len(e.states)) <= maxBucket {
+		return errors.New("zuc: invalid eea states count")
+	}
+	if uint64(e.stateIndex) > maxBucket {
 		return errors.New("zuc: invalid eea state index")
 	}
 
@@ -305,11 +327,18 @@ func (c *eea) XORKeyStream(dst, src []byte) {
 }
 
 func (c *eea) reset(offset uint64) {
+	if len(c.states) == 0 {
+		return
+	}
 	var n uint64
 	if c.bucketSizeU64 > 0 {
 		n = offset / c.bucketSizeU64
+		// Defensive bound: UnmarshalBinary validates this invariant, so a
+		// valid state always has a bucket for every offset below used.
+		if n >= uint64(len(c.states)) {
+			n = uint64(len(c.states) - 1)
+		}
 	}
-	// due to offset < c.used, n must be less than len(c.states)
 	c.stateIndex = int(n)
 	c.zucState32 = c.states[n]
 	c.xLen = 0
@@ -323,12 +352,12 @@ func (c *eea) reset(offset uint64) {
 func (c *eea) fastForward(offset uint64) {
 	// fast forward, check and adjust state if needed
 	if c.bucketSizeU64 > 0 {
-		n := int(offset / c.bucketSizeU64)
-		if n > c.stateIndex && n < len(c.states) {
-			c.stateIndex = n
+		n := offset / c.bucketSizeU64
+		if n > uint64(c.stateIndex) && n < uint64(len(c.states)) {
+			c.stateIndex = int(n)
 			c.zucState32 = c.states[n]
 			c.xLen = 0
-			c.used = uint64(n) * c.bucketSizeU64
+			c.used = n * c.bucketSizeU64
 		}
 	}
 }

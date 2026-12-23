@@ -1,6 +1,8 @@
 package padding
 
 import (
+	"encoding/binary"
+	"fmt"
 	"reflect"
 	"testing"
 )
@@ -87,6 +89,50 @@ func Test_iso9797M3Padding_Unpad(t *testing.T) {
 			}
 			if !reflect.DeepEqual(gotCT, tt.want) {
 				t.Errorf("case %v: iso9797M2Padding.ConstantTimeUnpad() = %v, want %v", tt.name, gotCT, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewISO9797M3PaddingInvalidBlockSize(t *testing.T) {
+	for _, blockSize := range []uint{0, 1, 8, 15, 17, 255} {
+		t.Run(fmt.Sprintf("blockSize=%d", blockSize), func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("NewISO9797M3Padding(%d) did not panic", blockSize)
+				}
+			}()
+			NewISO9797M3Padding(blockSize)
+		})
+	}
+}
+
+func TestISO9797M3PaddingRejectsInvalidHeaderLength(t *testing.T) {
+	iso9797 := NewISO9797M3Padding(16)
+	makeSrc := func(bits uint64) []byte {
+		src := make([]byte, 32)
+		// Only the first payload byte is non-zero so that padding validation
+		// cannot mask an invalid header length check.
+		src[16] = 'A'
+		binary.BigEndian.PutUint64(src[8:16], bits)
+		return src
+	}
+	tests := []struct {
+		name string
+		bits uint64
+	}{
+		{"unaligned bit length", 9},
+		{"length exceeds payload", 33 * 8},
+		{"huge length", 1 << 63},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := makeSrc(tt.bits)
+			if _, err := iso9797.Unpad(src); err == nil {
+				t.Errorf("Unpad accepted invalid bit length %d", tt.bits)
+			}
+			if _, err := iso9797.ConstantTimeUnpad(src); err == nil {
+				t.Errorf("ConstantTimeUnpad accepted invalid bit length %d", tt.bits)
 			}
 		})
 	}

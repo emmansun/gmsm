@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/cipher"
 	"encoding"
+	"encoding/binary"
 	"encoding/hex"
 	"testing"
 
@@ -207,6 +208,54 @@ func TestIssue284(t *testing.T) {
 			t.Fatalf("failed for len %v", i)
 		}
 	}
+}
+
+func TestUnmarshalEEACipherRejectsInconsistentState(t *testing.T) {
+	key, err := hex.DecodeString(zucEEATests[0].key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewEEACipherWithBucketSize(key, zucEEATests[0].count, zucEEATests[0].bearer, zucEEATests[0].direction, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 100)
+	c.XORKeyStream(buf, buf)
+	data, err := c.(encoding.BinaryMarshaler).MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Layout: magic(6) + state(88) + xLen(4) + used(8) + stateIndex(4) + bucketSize(4).
+	const (
+		usedOffset       = 6 + 88 + 4
+		stateIndexOffset = usedOffset + 8
+		bucketSizeOffset = stateIndexOffset + 4
+	)
+
+	t.Run("used exceeds saved states", func(t *testing.T) {
+		tampered := bytes.Clone(data)
+		binary.BigEndian.PutUint64(tampered[usedOffset:], 1000)
+		if _, err := UnmarshalEEACipher(tampered); err == nil {
+			t.Error("expected error for inconsistent used offset")
+		}
+	})
+
+	t.Run("unaligned bucket size", func(t *testing.T) {
+		tampered := bytes.Clone(data)
+		binary.BigEndian.PutUint32(tampered[bucketSizeOffset:], 100)
+		if _, err := UnmarshalEEACipher(tampered); err == nil {
+			t.Error("expected error for unaligned bucket size")
+		}
+	})
+
+	t.Run("state index beyond current bucket", func(t *testing.T) {
+		tampered := bytes.Clone(data)
+		binary.BigEndian.PutUint32(tampered[stateIndexOffset:], 1)
+		if _, err := UnmarshalEEACipher(tampered); err == nil {
+			t.Error("expected error for inconsistent state index")
+		}
+	})
 }
 
 func benchmarkStream(b *testing.B, buf []byte) {

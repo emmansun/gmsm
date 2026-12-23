@@ -14,6 +14,10 @@ import (
 // - As many (possibly none) bits with value 0 as are required to bring the total length to a multiple of n bits
 // It is not necessary to transmit or store the padding bits, because the recipient can regenerate them, knowing the length of the unpadded data and the padding method used.
 //
+// This implementation supports the 128-bit block case (n = 128, e.g. SM4/AES):
+// the length block is 16 bytes — 8 zero bytes followed by the 64-bit big-endian
+// bit length of the unpadded data. The high 64 bits are required to be zero.
+//
 // https://en.wikipedia.org/wiki/ISO/IEC_9797-1#Padding_method_3
 // also GB/T 17964-2021 C.4 Padding method 3
 type iso9797M3Padding uint
@@ -63,10 +67,11 @@ func (pad iso9797M3Padding) Unpad(src []byte) ([]byte, error) {
 			return nil, errors.New("padding: invalid padding header")
 		}
 	}
-	dstLen := int(byteorder.BEUint64(src[8:pad.BlockSize()]) / 8)
-	if dstLen < 0 || dstLen > srcLen-pad.BlockSize() {
+	dstLenBits := byteorder.BEUint64(src[8:pad.BlockSize()])
+	if dstLenBits%8 != 0 || dstLenBits/8 > uint64(srcLen-pad.BlockSize()) {
 		return nil, errors.New("padding: invalid padding header")
 	}
+	dstLen := int(dstLenBits / 8)
 	padded := src[pad.BlockSize()+dstLen:]
 	for _, b := range padded {
 		if b != 0 {
@@ -93,11 +98,13 @@ func (pad iso9797M3Padding) ConstantTimeUnpad(src []byte) ([]byte, error) {
 
 	// Read data length from bytes 8-15 (big-endian, in bits)
 	dstLenBits := byteorder.BEUint64(src[8:pad.BlockSize()])
-	dstLen := int(dstLenBits / 8)
+	dstLen64 := dstLenBits >> 3
 
-	// Constant-time validation: 0 <= dstLen <= srcLen - blockSize
-	validLen := subtle.ConstantTimeLessOrEq(0, dstLen) &
-		subtle.ConstantTimeLessOrEq(dstLen, srcLen-pad.BlockSize())
+	// Constant-time validation: the bit length must be a multiple of 8 and
+	// 0 <= dstLen <= srcLen - blockSize. Compare as uint64 to avoid int
+	// truncation overflow on 32-bit platforms.
+	aligned := subtle.ConstantTimeEq(int32(dstLenBits&7), 0)
+	validLen := aligned & constantTimeLessOrEqUint64(dstLen64, uint64(srcLen-pad.BlockSize()))
 
 	// Constant-time check: all padding bytes (after data) must be 0x00
 	// We must check all possible padding positions to maintain constant time
@@ -108,7 +115,7 @@ func (pad iso9797M3Padding) ConstantTimeUnpad(src []byte) ([]byte, error) {
 		pos := pad.BlockSize() + i
 
 		// Check if this position is in the padding range (i >= dstLen)
-		inPadding := subtle.ConstantTimeLessOrEq(dstLen, i)
+		inPadding := constantTimeLessOrEqUint64(dstLen64, uint64(i))
 
 		// Verify the byte is 0x00
 		isZero := subtle.ConstantTimeByteEq(src[pos], 0x00)
@@ -122,5 +129,13 @@ func (pad iso9797M3Padding) ConstantTimeUnpad(src []byte) ([]byte, error) {
 		return nil, errors.New("padding: invalid padding")
 	}
 
+	dstLen := int(dstLen64)
 	return src[pad.BlockSize() : pad.BlockSize()+dstLen], nil
+}
+
+// constantTimeLessOrEqUint64 returns 1 if a <= b and 0 otherwise, in constant time.
+// Both a and b must be less than 1<<63.
+func constantTimeLessOrEqUint64(a, b uint64) int {
+	// When a <= b, a-b-1 underflows and sets the most significant bit.
+	return int((a - b - 1) >> 63)
 }

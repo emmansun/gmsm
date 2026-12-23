@@ -3,6 +3,7 @@ package sm9_test
 import (
 	"bytes"
 	"crypto/rand"
+	stdasn1 "encoding/asn1"
 	"encoding/hex"
 	"errors"
 	"testing"
@@ -309,6 +310,43 @@ func TestEncryptDecryptASN1(t *testing.T) {
 		if string(got) != string(plaintext) {
 			t.Errorf("expected %v, got %v\n", string(plaintext), string(got))
 		}
+	}
+}
+
+func TestDecryptASN1RejectsNonCanonicalEncType(t *testing.T) {
+	plaintext := []byte("Chinese IBE standard")
+	masterKey, err := sm9.GenerateEncryptMasterKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hid := byte(0x01)
+	uid := []byte("emmansun")
+	userKey, err := masterKey.GenerateUserKey(uid, hid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := sm9.EncryptASN1(rand.Reader, masterKey.PublicKey(), uid, hid, plaintext, sm9.DefaultEncrypterOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		EncType int
+		C1      stdasn1.BitString
+		C3      []byte
+		C2      []byte
+	}
+	rest, err := stdasn1.Unmarshal(cipher, &parsed)
+	if err != nil || len(rest) != 0 {
+		t.Fatalf("failed to parse cipher: %v", err)
+	}
+	// 256 narrows to byte 0 (XOR) if converted without range checking.
+	parsed.EncType = 256
+	modified, err := stdasn1.Marshal(parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sm9.DecryptASN1(userKey, uid, modified); err == nil {
+		t.Fatal("DecryptASN1 accepted encType 256")
 	}
 }
 

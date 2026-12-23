@@ -215,15 +215,17 @@ func (e *G2) MarshalCompressed() []byte {
 	if e.p == nil {
 		e.p = &twistPoint{}
 	}
-	e.p.MakeAffine()
+	// Operate on a copy so that marshaling does not mutate the shared point.
+	p := *e.p
+	p.MakeAffine()
 	temp := &gfP{}
-	montDecode(temp, &e.p.y.y)
+	montDecode(temp, &p.y.y)
 	temp.Marshal(ret[1:])
 	ret[0] = (ret[numBytes] & 1) | 2
 
-	montDecode(temp, &e.p.x.x)
+	montDecode(temp, &p.x.x)
 	temp.Marshal(ret[1:])
-	montDecode(temp, &e.p.x.y)
+	montDecode(temp, &p.x.y)
 	temp.Marshal(ret[numBytes+1:])
 
 	return ret
