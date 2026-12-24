@@ -75,6 +75,48 @@ func TestKeyGen87(t *testing.T) {
 	}
 }
 
+func TestPrivateKeyEqual87(t *testing.T) {
+	key, err := GenerateKey87(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey87 failed: %v", err)
+	}
+	same, err := NewKey87(key.Seed())
+	if err != nil {
+		t.Fatalf("NewKey87 failed: %v", err)
+	}
+	expanded, err := NewPrivateKey87(key.Bytes())
+	if err != nil {
+		t.Fatalf("NewPrivateKey87 failed: %v", err)
+	}
+	other, err := GenerateKey87(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey87 failed: %v", err)
+	}
+	otherSet, err := GenerateKey65(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey65 failed: %v", err)
+	}
+
+	if !key.Equal(key) {
+		t.Error("Key87 is not equal to itself")
+	}
+	if !key.Equal(same) {
+		t.Error("Key87 is not equal to a Key87 from the same seed")
+	}
+	if !key.Equal(expanded) {
+		t.Error("Key87 is not equal to its PrivateKey87")
+	}
+	if !expanded.Equal(key) {
+		t.Error("PrivateKey87 is not equal to its Key87")
+	}
+	if key.Equal(other) || expanded.Equal(other) {
+		t.Error("different keys are equal")
+	}
+	if key.Equal(otherSet) || key.Equal(key.Public()) || key.Equal(nil) {
+		t.Error("Key87 is equal to a value of another type")
+	}
+}
+
 // https://raw.githubusercontent.com/usnistgov/ACVP-Server/refs/heads/master/gen-val/json-files/ML-DSA-sigGen-FIPS204/internalProjection.json
 var sigGen87InternalProjectionCases = []struct {
 	mu  string

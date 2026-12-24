@@ -181,9 +181,16 @@ func (sk *PrivateKey65) bytes(b []byte) []byte {
 	return b
 }
 
+// Equal reports whether sk and x are the same private key. x can be a
+// *PrivateKey65 or a *Key65; Key65 inherits this method by embedding.
 func (sk *PrivateKey65) Equal(x any) bool {
-	xx, ok := x.(*PrivateKey65)
-	if !ok {
+	var xx *PrivateKey65
+	switch k := x.(type) {
+	case *PrivateKey65:
+		xx = k
+	case *Key65:
+		xx = &k.PrivateKey65
+	default:
 		return false
 	}
 	eq := subtle.ConstantTimeCompare(sk.rho[:], xx.rho[:]) &

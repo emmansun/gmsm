@@ -75,6 +75,48 @@ func TestKeyGen44(t *testing.T) {
 	}
 }
 
+func TestPrivateKeyEqual44(t *testing.T) {
+	key, err := GenerateKey44(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey44 failed: %v", err)
+	}
+	same, err := NewKey44(key.Seed())
+	if err != nil {
+		t.Fatalf("NewKey44 failed: %v", err)
+	}
+	expanded, err := NewPrivateKey44(key.Bytes())
+	if err != nil {
+		t.Fatalf("NewPrivateKey44 failed: %v", err)
+	}
+	other, err := GenerateKey44(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey44 failed: %v", err)
+	}
+	otherSet, err := GenerateKey65(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey65 failed: %v", err)
+	}
+
+	if !key.Equal(key) {
+		t.Error("Key44 is not equal to itself")
+	}
+	if !key.Equal(same) {
+		t.Error("Key44 is not equal to a Key44 from the same seed")
+	}
+	if !key.Equal(expanded) {
+		t.Error("Key44 is not equal to its PrivateKey44")
+	}
+	if !expanded.Equal(key) {
+		t.Error("PrivateKey44 is not equal to its Key44")
+	}
+	if key.Equal(other) || expanded.Equal(other) {
+		t.Error("different keys are equal")
+	}
+	if key.Equal(otherSet) || key.Equal(key.Public()) || key.Equal(nil) {
+		t.Error("Key44 is equal to a value of another type")
+	}
+}
+
 // https://raw.githubusercontent.com/usnistgov/ACVP-Server/refs/heads/master/gen-val/json-files/ML-DSA-sigGen-FIPS204/internalProjection.json
 var sigGen44InternalProjectionCases = []struct {
 	mu  string
