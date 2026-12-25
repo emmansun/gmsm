@@ -33,30 +33,60 @@ func hexDecode(t *testing.T, s string) []byte {
 }
 
 func TestNewPrivateKey(t *testing.T) {
-	_, err := ecdh.P256().NewPrivateKey(nil)
-	if err == nil || err.Error() != "ecdh: invalid private key size" {
-		t.Errorf("ecdh: invalid private key size")
+	valid := []struct {
+		name string
+		key  []byte
+	}{
+		{"one", hexDecode(t, "0000000000000000000000000000000000000000000000000000000000000001")},
+		{"order-2", hexDecode(t, "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54121")},
 	}
-	_, err = ecdh.P256().NewPrivateKey([]byte{
-		0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff,
-		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-		0x72, 0x03, 0xdf, 0x6b, 0x21, 0xc6, 0x05, 0x2b,
-		0x53, 0xbb, 0xf4, 0x09, 0x39, 0xd5, 0x41})
-	if err == nil || err.Error() != "ecdh: invalid private key size" {
-		t.Errorf("ecdh: invalid private key size")
+	for _, tc := range valid {
+		t.Run("valid/"+tc.name, func(t *testing.T) {
+			k, err := ecdh.P256().NewPrivateKey(tc.key)
+			if err != nil {
+				t.Fatalf("NewPrivateKey() error: %v", err)
+			}
+			if k == nil {
+				t.Fatal("NewPrivateKey() returned nil key")
+			}
+			if !bytes.Equal(k.Bytes(), tc.key) {
+				t.Errorf("NewPrivateKey().Bytes() = %x, want %x", k.Bytes(), tc.key)
+			}
+		})
 	}
-	allzero := make([]byte, 32)
-	_, err = ecdh.P256().NewPrivateKey(allzero)
-	if err == nil || err.Error() != "ecdh: invalid private key" {
-		t.Errorf("expected invalid private key")
+
+	invalid := []struct {
+		name    string
+		key     []byte
+		wantErr string
+	}{
+		// Bad, non-fixed sizes.
+		{"empty", []byte{}, "ecdh: invalid private key size"},
+		{"short/1", hexDecode(t, "01"), "ecdh: invalid private key size"},
+		{"short/31", bytes.Repeat([]byte{1}, 31), "ecdh: invalid private key size"},
+		{"long/33", append([]byte{0}, bytes.Repeat([]byte{1}, 32)...), "ecdh: invalid private key size"},
+		{"long/200", bytes.Repeat([]byte{1}, 200), "ecdh: invalid private key size"},
+		// Zero.
+		{"zero", make([]byte, 32), "ecdh: invalid private key"},
+		// Order of the curve and above.
+		{"order-1", hexDecode(t, "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54122"), "ecdh: invalid private key"},
+		{"order", hexDecode(t, "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123"), "ecdh: invalid private key"},
+		{"order+1", hexDecode(t, "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54124"), "ecdh: invalid private key"},
+		{"all-0xff", bytes.Repeat([]byte{0xff}, 32), "ecdh: invalid private key"},
 	}
-	_, err = ecdh.P256().NewPrivateKey([]byte{
-		0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xff,
-		0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-		0x72, 0x03, 0xdf, 0x6b, 0x21, 0xc6, 0x05, 0x2b,
-		0x53, 0xbb, 0xf4, 0x09, 0x39, 0xd5, 0x41, 0x22})
-	if err == nil || err.Error() != "ecdh: invalid private key" {
-		t.Errorf("expected invalid private key")
+	for _, tc := range invalid {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			k, err := ecdh.P256().NewPrivateKey(tc.key)
+			if err == nil {
+				t.Fatalf("NewPrivateKey() accepted %x", tc.key)
+			}
+			if k != nil {
+				t.Error("PrivateKey was not nil on error")
+			}
+			if err.Error() != tc.wantErr {
+				t.Errorf("NewPrivateKey() error = %q, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 

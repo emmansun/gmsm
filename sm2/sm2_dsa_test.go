@@ -462,6 +462,41 @@ func TestSignVerify(t *testing.T) {
 	}
 }
 
+func TestSignVerifyHashLengths(t *testing.T) {
+	priv, err := GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, n := range []int{1, 15, 65, 100} {
+		hash := bytes.Repeat([]byte{0x42}, n)
+		if sig, err := SignASN1(rand.Reader, priv, hash, nil); err != nil {
+			t.Errorf("SignASN1 with %d-byte hash: %v", n, err)
+		} else if !VerifyASN1(&priv.PublicKey, hash, sig) {
+			t.Errorf("VerifyASN1 with %d-byte hash failed", n)
+		}
+		if sig, err := SignDeterministic(priv, hash, nil); err != nil {
+			t.Errorf("SignDeterministic with %d-byte hash: %v", n, err)
+		} else if !VerifyASN1(&priv.PublicKey, hash, sig) {
+			t.Errorf("VerifyASN1 with %d-byte deterministic hash failed", n)
+		}
+		if _, err := priv.Sign(rand.Reader, hash, nil); err != nil {
+			t.Errorf("PrivateKey.Sign with %d-byte hash: %v", n, err)
+		}
+		if sig, err := priv.Sign(nil, hash, nil); err != nil {
+			t.Errorf("PrivateKey.Sign (deterministic) with %d-byte hash: %v", n, err)
+		} else if !VerifyASN1(&priv.PublicKey, hash, sig) {
+			t.Errorf("PrivateKey.Sign deterministic signature with %d-byte hash failed to verify", n)
+		}
+		r, s, err := Sign(rand.Reader, &priv.PrivateKey, hash)
+		if err != nil {
+			t.Errorf("Sign with %d-byte hash: %v", n, err)
+		} else if !Verify(&priv.PublicKey, hash, r, s) {
+			t.Errorf("Verify with %d-byte hash failed", n)
+		}
+	}
+}
+
 func TestVerifyASN1RejectsMalformedSignature(t *testing.T) {
 	privateKey, err := GenerateKey(rand.Reader)
 	if err != nil {
