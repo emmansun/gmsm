@@ -2,10 +2,12 @@ package cipher_test
 
 import (
 	"crypto/aes"
+	stdcipher "crypto/cipher"
 	"encoding/hex"
 	"testing"
 
 	"github.com/emmansun/gmsm/cipher"
+	"github.com/emmansun/gmsm/internal/cryptotest"
 )
 
 // https://tools.ietf.org/html/rfc3610, 8. Test Vectors
@@ -339,4 +341,17 @@ func TestCCMSealInPlace(t *testing.T) {
 			t.Errorf("#%d: in-place Open got %s, want %s", i, ptHex, tt.plaintext)
 		}
 	}
+}
+
+// TestCCMAEAD runs the general cipher.AEAD contract tests, including the
+// buffer overlap contract, against CCM.
+func TestCCMAEAD(t *testing.T) {
+	key := make([]byte, 16)
+	cryptotest.TestAEAD(t, func() (stdcipher.AEAD, error) {
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, err
+		}
+		return cipher.NewCCM(block)
+	})
 }

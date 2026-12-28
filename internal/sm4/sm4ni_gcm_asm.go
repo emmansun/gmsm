@@ -75,6 +75,9 @@ func (g *gcmNI) Seal(dst, nonce, plaintext, data []byte) []byte {
 	if alias.InexactOverlap(out[:len(plaintext)], plaintext) {
 		panic("cipher: invalid buffer overlap")
 	}
+	if alias.AnyOverlap(out, data) {
+		panic("cipher: invalid buffer overlap of output and additional data")
+	}
 
 	if len(plaintext) > 0 {
 		gcmSm4niEnc(&g.bytesProductTable, out, plaintext, &counter, &tagOut, g.cipher.enc[:])
@@ -128,6 +131,9 @@ func (g *gcmNI) Open(dst, nonce, ciphertext, data []byte) ([]byte, error) {
 	ret, out := alias.SliceForAppend(dst, len(ciphertext))
 	if alias.InexactOverlap(out, ciphertext) {
 		panic("cipher: invalid buffer overlap")
+	}
+	if alias.AnyOverlap(out, data) {
+		panic("cipher: invalid buffer overlap of output and additional data")
 	}
 	if len(ciphertext) > 0 {
 		gcmSm4niDec(&g.bytesProductTable, out, ciphertext, &counter, &expectedTag, g.cipher.enc[:])

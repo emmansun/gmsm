@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	gmsmcipher "github.com/emmansun/gmsm/cipher"
+	"github.com/emmansun/gmsm/internal/cryptotest"
 )
 
 func TestNewGCMSIVRejectsNilConstructor(t *testing.T) {
@@ -242,6 +243,20 @@ func TestGCMSIVOpen_EmptyCiphertext(t *testing.T) {
 
 	if _, err := aead.Open(nil, nonce, shorterThanTag, nil); err == nil {
 		t.Fatal("Open should reject ciphertext shorter than tag")
+	}
+}
+
+// TestGCMSIVAEAD runs the general cipher.AEAD contract tests, including the
+// buffer overlap contract, against GCM-SIV.
+func TestGCMSIVAEAD(t *testing.T) {
+	for _, keySize := range []int{16, 32} {
+		t.Run(fmt.Sprintf("AES-%d", keySize*8), func(t *testing.T) {
+			key := make([]byte, keySize)
+			key[0] = 1
+			cryptotest.TestAEAD(t, func() (cipher.AEAD, error) {
+				return gmsmcipher.NewGCMSIV(aes.NewCipher, key)
+			})
+		})
 	}
 }
 

@@ -105,6 +105,9 @@ func (g *gcmsiv) Seal(dst, nonce, plaintext, additionalData []byte) []byte {
 	if alias.InexactOverlap(out[:len(plaintext)], plaintext) {
 		panic("cipher: invalid buffer overlap")
 	}
+	if alias.AnyOverlap(out, additionalData) {
+		panic("cipher: invalid buffer overlap of output and additional data")
+	}
 
 	if len(plaintext) > 0 {
 		g.ctrXOR(encBlock, out[:len(plaintext)], plaintext, tag)
@@ -141,6 +144,9 @@ func (g *gcmsiv) Open(dst, nonce, ciphertext, additionalData []byte) ([]byte, er
 	ret, out := alias.SliceForAppend(dst, len(encrypted))
 	if alias.InexactOverlap(out, encrypted) {
 		panic("cipher: invalid buffer overlap")
+	}
+	if alias.AnyOverlap(out, additionalData) {
+		panic("cipher: invalid buffer overlap of output and additional data")
 	}
 
 	if len(encrypted) > 0 {

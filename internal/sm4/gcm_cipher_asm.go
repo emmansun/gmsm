@@ -94,6 +94,9 @@ func (g *gcm) Seal(dst, nonce, plaintext, data []byte) []byte {
 	if alias.InexactOverlap(out, plaintext) {
 		panic("cipher: invalid buffer overlap")
 	}
+	if alias.AnyOverlap(out, data) {
+		panic("cipher: invalid buffer overlap of output and additional data")
+	}
 
 	var counter, tagMask [gcmBlockSize]byte
 	g.deriveCounter(&counter, nonce)
@@ -144,6 +147,9 @@ func (g *gcm) Open(dst, nonce, ciphertext, data []byte) ([]byte, error) {
 	ret, out := alias.SliceForAppend(dst, len(ciphertext))
 	if alias.InexactOverlap(out, ciphertext) {
 		panic("cipher: invalid buffer overlap")
+	}
+	if alias.AnyOverlap(out, data) {
+		panic("cipher: invalid buffer overlap of output and additional data")
 	}
 
 	if subtle.ConstantTimeCompare(expectedTag[:g.tagSize], tag) != 1 {

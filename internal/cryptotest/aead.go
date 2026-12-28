@@ -178,6 +178,101 @@ func TestAEAD(t *testing.T, mAEAD MakeAEAD) {
 		}
 	})
 
+	t.Run("AddDataOverlap", func(t *testing.T) {
+		for _, ptLen := range lengths {
+			for _, adLen := range lengths {
+				if adLen == 0 {
+					continue
+				}
+				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+					rng := newRandReader(t)
+
+					nonce := make([]byte, aead.NonceSize())
+					rng.Read(nonce)
+
+					plaintext := make([]byte, ptLen)
+					rng.Read(plaintext)
+
+					t.Run("Seal", func(t *testing.T) {
+						// Let the remaining capacity of dst overlap the additional data.
+						backing := make([]byte, max(ptLen+aead.Overhead(), adLen))
+						rng.Read(backing)
+						addData := backing[:adLen]
+
+						MustPanic(t, "invalid buffer overlap", func() {
+							aead.Seal(backing[:0], nonce, plaintext, addData)
+						})
+					})
+
+					if ptLen == 0 {
+						// An empty output cannot overlap the additional data.
+						return
+					}
+					t.Run("Open", func(t *testing.T) {
+						// Let the remaining capacity of dst overlap the additional data.
+						backing := make([]byte, max(ptLen, adLen))
+						rng.Read(backing)
+						addData := backing[:adLen]
+						ciphertext := sealMsg(t, aead, nil, nonce, plaintext, addData)
+
+						MustPanic(t, "invalid buffer overlap", func() {
+							aead.Open(backing[:0], nonce, ciphertext, addData)
+						})
+					})
+				})
+			}
+		}
+	})
+
+	t.Run("InPlace", func(t *testing.T) {
+		for _, ptLen := range lengths {
+			for _, adLen := range lengths {
+				t.Run(fmt.Sprintf("Plaintext-Length=%d,AddData-Length=%d", ptLen, adLen), func(t *testing.T) {
+					rng := newRandReader(t)
+
+					nonce := make([]byte, aead.NonceSize())
+					rng.Read(nonce)
+
+					plaintext, addData := make([]byte, ptLen), make([]byte, adLen)
+					rng.Read(plaintext)
+					rng.Read(addData)
+
+					expected := sealMsg(t, aead, nil, nonce, plaintext, addData)
+
+					t.Run("Seal", func(t *testing.T) {
+						// Reuse plaintext's storage as dst, with enough spare
+						// capacity to hold the appended tag.
+						buf := make([]byte, len(plaintext), len(plaintext)+aead.Overhead())
+						copy(buf, plaintext)
+						out := aead.Seal(buf[:0], nonce, buf, addData)
+						if !bytes.Equal(out, expected) {
+							t.Errorf("in-place Seal produced different ciphertext; got %s, want %s", truncateHex(out), truncateHex(expected))
+						}
+						if len(out) > 0 && (cap(buf) == 0 || &out[0] != &buf[:1][0]) {
+							t.Errorf("in-place Seal did not reuse plaintext's storage")
+						}
+					})
+
+					t.Run("Open", func(t *testing.T) {
+						// Reuse ciphertext's storage as dst.
+						buf := make([]byte, len(expected))
+						copy(buf, expected)
+						out, err := aead.Open(buf[:0], nonce, buf, addData)
+						if err != nil {
+							t.Fatalf("in-place Open returned error on properly formed ciphertext; got %q, want nil", err)
+						}
+						if !bytes.Equal(out, plaintext) {
+							t.Errorf("in-place Open produced different plaintext; got %s, want %s", truncateHex(out), truncateHex(plaintext))
+						}
+						if len(out) > 0 && &out[0] != &buf[0] {
+							t.Errorf("in-place Open did not reuse ciphertext's storage")
+						}
+					})
+				})
+			}
+		}
+	})
+
 	t.Run("AppendDst", func(t *testing.T) {
 
 		// Test all combinations of plaintext and additional data lengths.
