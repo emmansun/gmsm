@@ -189,11 +189,14 @@ func (c *ccm) Seal(dst, nonce, plaintext, data []byte) []byte {
 	c.deriveCounter(&counter, nonce)
 	c.cipher.Encrypt(tagMask[:], counter[:])
 
+	// Compute the CBC-MAC before CTR encryption: out may alias plaintext
+	// exactly, and XORKeyStream would overwrite the plaintext before
+	// c.auth reads it.
+	tag := c.auth(nonce, plaintext, data, &tagMask)
+
 	counter[len(counter)-1] |= 1
 	ctr := cipher.NewCTR(c.cipher, counter[:])
 	ctr.XORKeyStream(out, plaintext)
-
-	tag := c.auth(nonce, plaintext, data, &tagMask)
 	copy(out[len(plaintext):], tag)
 
 	return ret

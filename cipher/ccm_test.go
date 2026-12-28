@@ -306,3 +306,37 @@ func TestCCMAADOverlap(t *testing.T) {
 		aead.Open(backing[:0], nonce, ciphertext, backing)
 	})
 }
+
+func TestCCMSealInPlace(t *testing.T) {
+	for i, tt := range aesCCMTests {
+		nonce, _ := hex.DecodeString(tt.nonce)
+		plaintext, _ := hex.DecodeString(tt.plaintext)
+		ad, _ := hex.DecodeString(tt.ad)
+		key, _ := hex.DecodeString(tt.key)
+		c, err := aes.NewCipher(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		aesccm, err := cipher.NewCCMWithNonceAndTagSize(c, len(nonce), tt.tagSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		buf := make([]byte, len(plaintext), len(plaintext)+aesccm.Overhead())
+		copy(buf, plaintext)
+		ct := aesccm.Seal(buf[:0], nonce, buf, ad)
+		if ctHex := hex.EncodeToString(ct); ctHex != tt.result {
+			t.Errorf("#%d: in-place Seal got %s, want %s", i, ctHex, tt.result)
+			continue
+		}
+
+		pt, err := aesccm.Open(ct[:0], nonce, ct, ad)
+		if err != nil {
+			t.Errorf("#%d: in-place Open failed: %v", i, err)
+			continue
+		}
+		if ptHex := hex.EncodeToString(pt); ptHex != tt.plaintext {
+			t.Errorf("#%d: in-place Open got %s, want %s", i, ptHex, tt.plaintext)
+		}
+	}
+}
