@@ -9,7 +9,7 @@ import "crypto/subtle"
 // htSign generates a hypertree signature.
 //
 // See FIPS 205 Algorithm 12 ht_sign
-func (sk *PrivateKey) htSign(pkFors []byte, treeIdx uint64, leafIdx uint32, signature []byte) {
+func (sk *PrivateKey) htSign(hc *hashContext, pkFors []byte, treeIdx uint64, leafIdx uint32, signature []byte) {
 	adrs := sk.addressCreator()
 
 	sigLenPerLayer := (sk.params.hm + sk.params.len) * sk.params.n
@@ -22,10 +22,10 @@ func (sk *PrivateKey) htSign(pkFors []byte, treeIdx uint64, leafIdx uint32, sign
 	for j := range sk.params.d {
 		adrs.setLayerAddress(j)
 		adrs.setTreeAddress(treeIdx)
-		sk.xmssSign(root, tmpBuf, leafIdx, adrs, signature)
+		sk.xmssSign(hc, root, tmpBuf, leafIdx, adrs, signature)
 
 		if j < sk.params.d-1 {
-			sk.xmssPkFromSig(leafIdx, signature, root, tmpBuf, adrs, root)
+			sk.xmssPkFromSig(hc, leafIdx, signature, root, tmpBuf, adrs, root)
 			// hm least significant bits of treeIdx
 			leafIdx = uint32(treeIdx & mask)
 			// remove least significant hm bits from treeIdx
@@ -38,7 +38,7 @@ func (sk *PrivateKey) htSign(pkFors []byte, treeIdx uint64, leafIdx uint32, sign
 // htVerify verifies a hypertree signature.
 //
 // See FIPS 205 Algorithm 13 ht_verify
-func (pk *PublicKey) htVerify(pkFors []byte, signature []byte, treeIdx uint64, leafIdx uint32) bool {
+func (pk *PublicKey) htVerify(hc *hashContext, pkFors []byte, signature []byte, treeIdx uint64, leafIdx uint32) bool {
 	adrs := pk.addressCreator()
 
 	sigLenPerLayer := (pk.params.hm + pk.params.len) * pk.params.n
@@ -51,7 +51,7 @@ func (pk *PublicKey) htVerify(pkFors []byte, signature []byte, treeIdx uint64, l
 	for j := range pk.params.d {
 		adrs.setLayerAddress(j)
 		adrs.setTreeAddress(treeIdx)
-		pk.xmssPkFromSig(leafIdx, signature, root, tmpBuf, adrs, root)
+		pk.xmssPkFromSig(hc, leafIdx, signature, root, tmpBuf, adrs, root)
 		// hm least significant bits of treeIdx
 		leafIdx = uint32(treeIdx & mask)
 		// remove least significant hm bits from treeIdx

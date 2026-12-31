@@ -6,31 +6,27 @@ package slhdsa
 
 import (
 	"crypto"
-	"crypto/sha3"
 	"crypto/subtle"
 	"encoding/asn1"
 	"errors"
-	"hash"
 	"io"
 )
 
 // PublicKey represents an SLH-DSA public key.
 // It contains the public seed and root value along with the parameter set
 // and cryptographic operations needed for signature verification.
+// A PublicKey is safe for concurrent use by multiple goroutines.
 type PublicKey struct {
 	seed           [maxN]byte            // Public seed used in hash operations
 	root           [maxN]byte            // Root of the XMSS hypertree
 	params         *params               // Parameter set (algorithm variant and security level)
-	md             hash.Hash             // Hash function for normal operations
-	mdBig          hash.Hash             // Hash function for operations requiring larger output
-	mdBigFactory   func() hash.Hash      // Factory function to create new mdBig instances, also used in prfMsg
-	shake          *sha3.SHAKE           // SHAKE instance for SHAKE-based variants
 	addressCreator func() adrsOperations // Factory function to create address objects
 	h              hashOperations        // Hash operations interface for the specific variant
 }
 
 // PrivateKey represents an SLH-DSA private key.
 // It contains the secret seed and PRF value, along with the corresponding public key.
+// A PrivateKey is safe for concurrent use by multiple goroutines.
 type PrivateKey struct {
 	PublicKey
 	seed [maxN]byte // Secret seed used to generate WOTS+ and FORS secret values
@@ -179,7 +175,8 @@ func generateKeyInernal(skSeed, skPRF, pkSeed []byte, params *params) (*PrivateK
 	adrs := priv.addressCreator()
 	adrs.setLayerAddress(params.d - 1)
 	tmpBuf := make([]byte, params.n*params.len)
-	priv.xmssNode(priv.root[:], tmpBuf, 0, params.hm, adrs)
+	hc := newHashContext(params)
+	priv.xmssNode(hc, priv.root[:], tmpBuf, 0, params.hm, adrs)
 	return priv, nil
 }
 
@@ -188,7 +185,6 @@ func initKey(params *params, key *PublicKey) error {
 
 	if params.isShake {
 		// SHAKE-based variants
-		key.shake = sha3.NewSHAKE256()
 		key.h = shakeOperations{}
 		key.addressCreator = newAdrs
 		return nil
@@ -197,8 +193,5 @@ func initKey(params *params, key *PublicKey) error {
 	// Traditional hash-based variants (SHA2 or SM3)
 	key.addressCreator = newAdrsC
 	key.h = traditionalHashOperations{}
-	key.md = params.mdFactory()
-	key.mdBig = params.mdBigFactory()
-	key.mdBigFactory = params.mdBigFactory
 	return nil
 }

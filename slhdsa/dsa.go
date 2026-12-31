@@ -62,6 +62,7 @@ func (sk *PrivateKey) SignMessage(rand io.Reader, message []byte, opts crypto.Si
 
 // See FIPS 205 Algorithm 19 slh_sign_internal
 func (sk *PrivateKey) signInternal(msgPrefix, message, addRand []byte) ([]byte, error) {
+	hc := newHashContext(sk.params)
 	signatureHead := make([]byte, sk.params.sigLen)
 
 	// generate randomizer
@@ -69,13 +70,13 @@ func (sk *PrivateKey) signInternal(msgPrefix, message, addRand []byte) ([]byte, 
 		// substitute addRand with sk.PublicKey.seed for the deterministic variant
 		addRand = sk.PublicKey.seed[:sk.params.n]
 	}
-	sk.h.prfMsg(sk, addRand, msgPrefix, message, signatureHead)
+	sk.h.prfMsg(hc, sk, addRand, msgPrefix, message, signatureHead)
 	R := signatureHead[:sk.params.n]
 	signature := signatureHead[sk.params.n:]
 
 	// compute message digest
 	var digest [maxM]byte
-	sk.h.hMsg(&sk.PublicKey, R, msgPrefix, message, digest[:])
+	sk.h.hMsg(hc, &sk.PublicKey, R, msgPrefix, message, digest[:])
 	// Grab the first mdLen() bytes of digest to use in fors_sign()
 	mdLen := sk.params.mdLen()
 	md := digest[:mdLen]
@@ -95,13 +96,13 @@ func (sk *PrivateKey) signInternal(msgPrefix, message, addRand []byte) ([]byte, 
 	adrs.setTypeAndClear(AddressTypeFORSTree)
 	adrs.setKeyPairAddress(leafIdx)
 	// generate the FORS signature and append it to the SLH-DSA signature
-	sk.forsSign(md, adrs, signature)
+	sk.forsSign(hc, md, adrs, signature)
 
 	var pkFors [maxN]byte
 	// calculate the FORS public key using the generated FORS signature
-	signature = sk.forsPkFromSig(md, signature, adrs, pkFors[:])
+	signature = sk.forsPkFromSig(hc, md, signature, adrs, pkFors[:])
 	// generate ht signature and append to the SLH-DSA signature
-	sk.htSign(pkFors[:sk.params.n], treeIdx, leafIdx, signature)
+	sk.htSign(hc, pkFors[:sk.params.n], treeIdx, leafIdx, signature)
 
 	return signatureHead, nil
 }
@@ -132,13 +133,14 @@ func (pk *PublicKey) verifyInternal(signature []byte, msgPrefix []byte, message 
 	if len(signature) != pk.params.sigLen {
 		return false
 	}
+	hc := newHashContext(pk.params)
 	adrs := pk.addressCreator()
 	R := signature[:pk.params.n]
 	signature = signature[pk.params.n:]
 
 	// compute message digest
 	var digest [maxM]byte
-	pk.h.hMsg(pk, R, msgPrefix, message, digest[:])
+	pk.h.hMsg(hc, pk, R, msgPrefix, message, digest[:])
 	// Grab the first mdLen() bytes of digest to use in fors_sign()
 	mdLen := pk.params.mdLen()
 	md := digest[:mdLen]
@@ -157,9 +159,9 @@ func (pk *PublicKey) verifyInternal(signature []byte, msgPrefix []byte, message 
 
 	var pkFors [maxN]byte
 	// calculate the FORS public key using the given FORS signature
-	signature = pk.forsPkFromSig(md, signature, adrs, pkFors[:])
+	signature = pk.forsPkFromSig(hc, md, signature, adrs, pkFors[:])
 
-	return pk.htVerify(pkFors[:pk.params.n], signature, treeIdx, leafIdx)
+	return pk.htVerify(hc, pkFors[:pk.params.n], signature, treeIdx, leafIdx)
 }
 
 func toInt(b []byte) uint64 {

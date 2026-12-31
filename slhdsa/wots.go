@@ -8,17 +8,17 @@ package slhdsa
 // and returns the result of iterating a hash function F on the inout steps times, starting from start.
 //
 // See FIPS 205 Algorithm 5 wots_chain
-func (pk *PublicKey) wotsChain(inout []byte, start, steps byte, addr adrsOperations) {
+func (pk *PublicKey) wotsChain(hc *hashContext, inout []byte, start, steps byte, addr adrsOperations) {
 	for i := start; i < start+steps; i++ {
 		addr.setHashAddress(uint32(i))
-		pk.h.f(pk, addr, inout, inout)
+		pk.h.f(hc, pk, addr, inout, inout)
 	}
 }
 
 // wotsPkGen generates a WOTS public key.
 //
 // See FIPS 205 Algorithm 6 wots_pkGen
-func (sk *PrivateKey) wotsPkGen(out, tmpBuf []byte, addr adrsOperations) {
+func (sk *PrivateKey) wotsPkGen(hc *hashContext, out, tmpBuf []byte, addr adrsOperations) {
 	skADRS := sk.addressCreator()
 	skADRS.clone(addr)
 	skADRS.setTypeAndClear(AddressTypeWOTSPRF)
@@ -28,10 +28,10 @@ func (sk *PrivateKey) wotsPkGen(out, tmpBuf []byte, addr adrsOperations) {
 	for i := range sk.params.len {
 		// compute secret value for chain i
 		skADRS.setChainAddress(i)
-		sk.h.prf(sk, skADRS, tmp)
+		sk.h.prf(hc, sk, skADRS, tmp)
 		// compute public value for chain i
 		addr.setChainAddress(i)
-		sk.wotsChain(tmp, 0, 15, addr) // w = 16
+		sk.wotsChain(hc, tmp, 0, 15, addr) // w = 16
 		tmp = tmp[sk.params.n:]
 	}
 	wotspkADRS := sk.addressCreator()
@@ -39,13 +39,13 @@ func (sk *PrivateKey) wotsPkGen(out, tmpBuf []byte, addr adrsOperations) {
 	wotspkADRS.setTypeAndClear(AddressTypeWOTSPK)
 	wotspkADRS.copyKeyPairAddress(addr)
 	// compress public key
-	sk.h.t(&sk.PublicKey, wotspkADRS, tmpBuf, out)
+	sk.h.t(hc, &sk.PublicKey, wotspkADRS, tmpBuf, out)
 }
 
 // wotsSign generates a WOTS signature on an n-byte message.
 //
 // See FIPS 205 Algorithm 10 wots_sign
-func (sk *PrivateKey) wotsSign(msg []byte, adrs adrsOperations, sigWots []byte) {
+func (sk *PrivateKey) wotsSign(hc *hashContext, msg []byte, adrs adrsOperations, sigWots []byte) {
 	var msgAndCsum [maxWotsLen]byte
 	// convert message to base w=16
 	bytes2nibbles(msg, msgAndCsum[:])
@@ -70,10 +70,10 @@ func (sk *PrivateKey) wotsSign(msg []byte, adrs adrsOperations, sigWots []byte) 
 	for i := range sk.params.len {
 		skADRS.setChainAddress(i)
 		// compute chain i secret value
-		sk.h.prf(sk, skADRS, sigWots)
+		sk.h.prf(hc, sk, skADRS, sigWots)
 		adrs.setChainAddress(i)
 		// compute chain i signature value
-		sk.wotsChain(sigWots, 0, msgAndCsum[i], adrs)
+		sk.wotsChain(hc, sigWots, 0, msgAndCsum[i], adrs)
 		sigWots = sigWots[sk.params.n:]
 	}
 }
@@ -81,7 +81,7 @@ func (sk *PrivateKey) wotsSign(msg []byte, adrs adrsOperations, sigWots []byte) 
 // wotsPkFromSig computes a WOTS public key from a message and its signature
 //
 // See FIPS 205 Algorithm 8 wots_pkFromSig
-func (pk *PublicKey) wotsPkFromSig(signature, msg, tmpBuf []byte, adrs adrsOperations, out []byte) {
+func (pk *PublicKey) wotsPkFromSig(hc *hashContext, signature, msg, tmpBuf []byte, adrs adrsOperations, out []byte) {
 	var msgAndCsum [maxWotsLen]byte
 	// convert message to base w=16
 	bytes2nibbles(msg, msgAndCsum[:])
@@ -102,7 +102,7 @@ func (pk *PublicKey) wotsPkFromSig(signature, msg, tmpBuf []byte, adrs adrsOpera
 	tmp := tmpBuf
 	for i := range pk.params.len {
 		adrs.setChainAddress(i)
-		pk.wotsChain(tmp, msgAndCsum[i], 15-msgAndCsum[i], adrs)
+		pk.wotsChain(hc, tmp, msgAndCsum[i], 15-msgAndCsum[i], adrs)
 		tmp = tmp[pk.params.n:]
 	}
 	// copy address to create WOTS+ public key address
@@ -111,7 +111,7 @@ func (pk *PublicKey) wotsPkFromSig(signature, msg, tmpBuf []byte, adrs adrsOpera
 	wotspkADRS.setTypeAndClear(AddressTypeWOTSPK)
 	wotspkADRS.copyKeyPairAddress(adrs)
 	// compress public key
-	pk.h.t(pk, wotspkADRS, tmpBuf, out)
+	pk.h.t(hc, pk, wotspkADRS, tmpBuf, out)
 }
 
 func bytes2nibbles(in, out []byte) {
